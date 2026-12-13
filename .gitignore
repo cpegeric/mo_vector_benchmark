@@ -16,5 +16,9 @@ bench_import*.json
 memtrace*.log
 
 # datasets placed/symlinked under the repo (see --data-root)
-/wiki_all_*/
+/wiki_all_*
 /data/
+
+# exact ground truth cache (eval_vector_search_from_table.py)
+.gt_cache/
+bench_rerank*.json

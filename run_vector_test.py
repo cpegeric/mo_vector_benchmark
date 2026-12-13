@@ -122,7 +122,29 @@ def load_index_config(path: Optional[str]) -> Optional[dict]:
         print(f"错误: 配置文件不存在: {path}")
         sys.exit(2)
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        return resolve_dataset_paths(json.load(f))
+
+
+DATASET_PATH_KEYS = ("csv", "base_fbin", "query_fbin", "groundtruth_ibin", "query_fvecs",
+                     "groundtruth_ivecs", "id_mapping", "query_filters")
+
+
+def resolve_dataset_paths(cfg: dict) -> dict:
+    """cfg.dataset 中的相对路径按仓库目录解析（如 wiki_all_1M/base.1M.fbin → <repo>/wiki_all_1M/...），
+    与当前工作目录无关；绝对路径保持不变。"""
+    ds = (cfg or {}).get("dataset") or {}
+
+    def fix(v):
+        if isinstance(v, str) and v and not os.path.isabs(v):
+            return os.path.join(SCRIPT_DIR, v)
+        return v
+
+    for key in DATASET_PATH_KEYS:
+        if isinstance(ds.get(key), list):
+            ds[key] = [fix(v) for v in ds[key]]
+        elif key in ds:
+            ds[key] = fix(ds[key])
+    return cfg
 
 
 def apply_config_to_args(args, cfg: dict) -> None:
@@ -197,10 +219,20 @@ def build_create_index_sql(table: str, index_cfg: dict) -> str:
         m = index_cfg.get("m", 100)
         ef_c = index_cfg.get("ef_construction", 400)
         ef_s = index_cfg.get("ef_search", 200)
-        return (
+        sql = (
             f'CREATE INDEX {idx_name} USING hnsw ON `{table}`(embedding) '
-            f'm={m} ef_construction={ef_c} ef_search={ef_s} op_type "{dist}"{include_clause}'
+            f'm={m} ef_construction={ef_c} ef_search={ef_s} op_type "{dist}"'
         )
+        # quantization: float32/float16/bf16/int8/uint8 (int8/uint8 are L2-only).
+        # max_index_capacity: 0 / None -> omit, the server sizes each model from
+        # available memory.
+        q = index_cfg.get("quantization")
+        if q:
+            sql += f' quantization "{q}"'
+        mic = _first(index_cfg, "max_index_capacity", "hnsw_max_index_capacity")
+        if mic:
+            sql += f" max_index_capacity {mic}"
+        return sql + include_clause
     if idx_type == "cagra":
         dm = index_cfg.get("distribution_mode", "single")
         q = index_cfg.get("quantization", "float32")
@@ -753,6 +785,10 @@ def run_eval(args):
     # filter_mode 设置
     if hasattr(args, 'filter_mode') and args.filter_mode:
         cmd.extend(["--filter-mode", args.filter_mode])
+    for opt in getattr(args, 'rank_option', None) or []:
+        cmd.extend(["--rank-option", opt])
+    if getattr(args, 'warmup', 0):
+        cmd.extend(["--warmup", str(args.warmup)])
 
     # 数据集文件：cuVS fbin/ibin 或 ann-benchmarks fvecs/ivecs/id_mapping
     gt_err = extend_eval_recall_dataset_cmd(args, cmd)
@@ -926,8 +962,16 @@ def main():
         )
         p.add_argument(
             "--filter-mode",
-            choices=["pre", "post", "force", "include"],
-            help="过滤执行方式（可选）",
+            choices=["pre", "post", "force", "include", "iterative", "iterative_filter", "auto"],
+            help="过滤执行方式（可选）：BY RANK WITH OPTION 'mode=...'",
+        )
+        p.add_argument("--warmup", type=int, default=0, help="计时前不计时地先跑 N 条查询（默认 0）")
+        p.add_argument(
+            "--rank-option",
+            action="append",
+            default=[],
+            metavar="KEY=VALUE",
+            help="追加到 BY RANK WITH OPTION 的检索参数，可多次：itopk / max_itopk、nprobe / max_nprobe",
         )
         p.add_argument(
             "--filter-file-id-base",
@@ -1059,7 +1103,11 @@ def main():
     run_parser.add_argument("--max-distinct-file-ids", type=int, default=50, help="最多使用多少个不同的 file_id")
     run_parser.add_argument("--skip-db-verify", action="store_true", help="跳过数据库预检")
     run_parser.add_argument("--probe", type=int, help="设置 probe_limit 值（用于 IVF 索引查询）")
-    run_parser.add_argument("--filter-mode", choices=["pre", "post", "force", "include"], help="SQL 后缀模式：pre（预过滤）、post（后过滤）、force（强制精确搜索）、include（INCLUDE 列过滤）")
+    run_parser.add_argument("--filter-mode", choices=["pre", "post", "force", "include", "iterative", "iterative_filter", "auto"], help="BY RANK WITH OPTION 'mode=...'：pre / post / force（精确）/ include（= iterative）/ iterative / iterative_filter（ivfflat，过滤列须在 INCLUDE 中）/ auto")
+    run_parser.add_argument("--filter-file-id-base", type=int, default=20000000, help="导入时的 file_id 起始值（filtered GT 用；默认 20000000）")
+    run_parser.add_argument("--filter-distinct-file-ids", type=int, default=50, help="导入时的 distinct file_id 个数（filtered GT 用；默认 50）")
+    run_parser.add_argument("--warmup", type=int, default=0, help="计时前不计时地先跑 N 条查询（默认 0）")
+    run_parser.add_argument("--rank-option", action="append", default=[], metavar="KEY=VALUE", help="追加到 BY RANK WITH OPTION 的检索参数，可多次：itopk / max_itopk、nprobe / max_nprobe")
     run_parser.add_argument("--query-fbin", help="cuVS 查询向量 .fbin（与 --groundtruth-ibin 配对）")
     run_parser.add_argument("--groundtruth-ibin", help="cuVS ground-truth .neighbors.ibin")
     run_parser.add_argument(

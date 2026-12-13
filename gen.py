@@ -5,8 +5,8 @@ gen.py — 将 .fbin 向量文件转换为 MatrixOne LOAD DATA 可用的 CSV。
 相对 INSERT / executemany 批量导入（通常 ~200 行/批），LOAD DATA INFILE 能把百万级
 向量导入从数十分钟降到数分钟量级。
 
-输出列与 historical_file_blocks_wiki 对齐（6 列，无表头，首列 \\N 触发 AUTO_INCREMENT）：
-    id \\N, file_id, content, embedding, page_num, meta
+输出列与 historical_file_blocks_wiki 对齐（6 列，首行为表头 id,file_id,content,embedding,page_num,meta，
+行尾 \r\n；id 从 skip_rows+1 起连续编号，与 cuVS ground truth 的 id_offset=1 对齐）。
 
 字段生成规则与 import_wiki_all_vectors_to_matrixone.py / generate_historical_file_blocks.py 保持一致：
     file_id  = file_id_base + (行号-1) % distinct_file_ids
@@ -19,13 +19,13 @@ gen.py — 将 .fbin 向量文件转换为 MatrixOne LOAD DATA 可用的 CSV。
     # 1) 生成 CSV
     python gen.py --fbin wiki_all_1M/base.1M.fbin -o wiki_1M.csv
 
-    # 2) 在 MatrixOne 客户端（开启 local_infile）执行：
-    LOAD DATA LOCAL INFILE '/abs/path/wiki_1M.csv'
+    # 2) 导入（服务端 LOAD DATA INFILE：CSV 路径必须在 MatrixOne 服务端可读）：
+    LOAD DATA INFILE '/abs/path/wiki_1M.csv'
       INTO TABLE historical_file_blocks_wiki
-      FIELDS TERMINATED BY ',' ENCLOSED BY '"' ESCAPED BY ''
-      LINES TERMINATED BY '\\n';
+      FIELDS TERMINATED BY ',' ENCLOSED BY '"'
+      LINES TERMINATED BY '\r\n' IGNORE 1 LINES PARALLEL 'true';
 
-或用本脚本内置的 --load 直连 MatrixOne 执行 LOAD DATA LOCAL INFILE。
+或用本脚本内置的 --load 直连 MatrixOne 执行上述 LOAD DATA INFILE。
 
 也支持回读已有 CSV 并 LOAD：
     python gen.py --csv wiki_1M.csv --load --host 127.0.0.1 --port 6001 ...

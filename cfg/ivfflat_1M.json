@@ -16,13 +16,15 @@
   },
   "dimension": 768,
   "env": {
-    "probe_limit": 3,
-    "ivf_preload_entries": 0
+    "probe_limit": 32
   },
   "dataset": {
-    "base_fbin": ["/home/ubuntu/github/vector_benchmark/wiki_all_1M/base.1M.fbin"],
-    "query_fbin": "/home/ubuntu/github/vector_benchmark/wiki_all_1M/queries.fbin",
-    "groundtruth_ibin": "/home/ubuntu/github/vector_benchmark/wiki_all_1M/groundtruth.1M.neighbors.ibin",
+    "csv": "wiki_all_1M/wiki_1M.csv",
+    "base_fbin": [
+      "wiki_all_1M/base.1M.fbin"
+    ],
+    "query_fbin": "wiki_all_1M/queries.fbin",
+    "groundtruth_ibin": "wiki_all_1M/groundtruth.1M.neighbors.ibin",
     "id_offset": 1
   }
 }

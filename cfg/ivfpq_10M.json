@@ -27,11 +27,12 @@
     "ivfpq_batch_window": 0
   },
   "dataset": {
+    "csv": "wiki_all_10M/wiki_10M.csv",
     "base_fbin": [
-      "/home/ubuntu/github/vector_benchmark/wiki_all_10M/base.10M.fbin"
+      "wiki_all_10M/base.10M.fbin"
     ],
-    "query_fbin": "/home/ubuntu/github/vector_benchmark/wiki_all_10M/queries.fbin",
-    "groundtruth_ibin": "/home/ubuntu/github/vector_benchmark/wiki_all_10M/groundtruth.10M.neighbors.ibin",
+    "query_fbin": "wiki_all_10M/queries.fbin",
+    "groundtruth_ibin": "wiki_all_10M/groundtruth.10M.neighbors.ibin",
     "id_offset": 1
   }
 }

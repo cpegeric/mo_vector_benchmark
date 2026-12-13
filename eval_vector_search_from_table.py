@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import pickle
 import struct
@@ -132,6 +133,38 @@ def fixed_query_paths(
 
 # 调试开关：仅在 debug_single_query 等调试场景下设置为 True，用于打印 SQL 和参数
 DEBUG_PRINT_SQL = False
+
+# 失败的查询数（异常被捕获的查询不进入召回 / 延迟统计，在 Summary 中单独报告）
+FAILED_QUERIES = 0
+_FAILED_LOCK = Lock()
+
+
+def note_query_failure(e: Exception) -> None:
+    global FAILED_QUERIES
+    with _FAILED_LOCK:
+        FAILED_QUERIES += 1
+        n = FAILED_QUERIES
+    if n <= 5:
+        print(f"query failed: {e}")
+    elif n == 6:
+        print("query failed: ... (further failures counted only)")
+
+# evaluate 正常跑完（打印了 Summary）时置 True；否则进程以非 0 退出
+EVAL_COMPLETED = False
+
+# BY RANK WITH OPTION 的 mode 取值（MatrixOne 过滤向量检索模式）
+FILTER_MODES = ["pre", "post", "force", "include", "iterative", "iterative_filter", "auto"]
+# 追加在 mode 之后的检索参数（--rank-option key=value，可多次），如 itopk=200、max_nprobe=64
+RANK_OPTIONS: List[str] = []
+RANK_OPTION_KEYS = ("itopk", "max_itopk", "nprobe", "max_nprobe")
+
+
+def rank_suffix(filter_mode: Optional[str]) -> str:
+    """返回 ' BY RANK WITH OPTION ...' 后缀；无 mode 且无检索参数时返回空串。"""
+    opts = ([f"mode={filter_mode}"] if filter_mode else []) + list(RANK_OPTIONS)
+    if not opts:
+        return ""
+    return " BY RANK WITH OPTION " + ", ".join(f"'{o}'" for o in opts)
 
 K = 10                # Top-K
 NUM_QUERIES = 10000   # 默认抽样/评测条数；与 --duration 同时用时作为循环向量池大小
@@ -1120,10 +1153,7 @@ def get_index_result_ids(
     sql_stripped = "\n".join(sql_lines).strip()
 
     # 根据 filter_mode 追加 BY RANK WITH OPTION
-    if filter_mode:
-        sql = sql_stripped + f" BY RANK WITH OPTION 'mode={filter_mode}'"
-    else:
-        sql = sql_stripped
+    sql = sql_stripped + rank_suffix(filter_mode)
 
     # 统一处理向量参数
     vec_param = normalize_vec_param(vec_literal)
@@ -1194,19 +1224,19 @@ def recall_at_k(gt_ids: List[str], res_ids: List[str], k: int) -> float:
     return len(gt_topk & res_topk) / float(k)
 
 
-def eligible_recall_at_k(gt_ids: List[str], res_ids: List[str], k: int) -> float:
+def eligible_recall_at_k(gt_ids: List[str], res_ids: List[str], k: int) -> Optional[float]:
     """
     Eligible recall@k：召回分母取 min(k, |gt_ids|)，避免当 filtered ground truth
     的可用邻居少于 k 时分母过大导致无法达到 1.0。
     - |gt_ids| >= k 时与 recall_at_k 等价。
     - |gt_ids| < k 时，denom = |gt_ids|，结果表示"可达 GT 的命中比例"。
-    - |gt_ids| == 0 时返回 0.0（该 query 无可评估的 filtered GT，由调用方决定是否纳入平均）。
+    - |gt_ids| == 0 时返回 None（该 query 无可评估的 GT，不计入平均召回，在 Summary 中单独计数）。
     """
     if k <= 0:
         return 0.0
     denom = min(k, len(gt_ids))
     if denom == 0:
-        return 0.0
+        return None
     gt_topk = set(gt_ids[:k])
     res_topk = set(res_ids[:k])
     return len(gt_topk & res_topk) / float(denom)
@@ -1225,18 +1255,15 @@ def fetch_ground_truth_only(
     可减半数据库请求，加快生成速度。
     返回 (gt_ids, vec_literal)。
     """
-    conn = get_conn()
-    try:
-        gt = get_ground_truth_ids(
-            conn,
-            vec_literal,
-            k,
-            mode_int,
-            filter_val=filter_val,
-        )
-        return gt, vec_literal
-    finally:
-        conn.close()
+    conn = get_thread_conn()
+    gt = get_ground_truth_ids(
+        conn,
+        vec_literal,
+        k,
+        mode_int,
+        filter_val=filter_val,
+    )
+    return gt, vec_literal
 
 
 def evaluate_single_query(
@@ -1285,48 +1312,39 @@ def evaluate_single_query_for_qps(
     """
     执行单个查询用于 QPS 测试，返回延迟（秒）。
     """
-    conn = get_conn()
-    try:
-        t0 = time.perf_counter()
-        _ = get_index_result_ids(
-            conn,
-            vec_literal,
-            k,
-            mode_int,
-            filter_val=filter_val,
-            filter_mode=filter_mode,
-        )
-        t1 = time.perf_counter()
-        return t1 - t0
-    finally:
-        conn.close()
+    conn = get_thread_conn()
+    t0 = time.perf_counter()
+    _ = get_index_result_ids(
+        conn,
+        vec_literal,
+        k,
+        mode_int,
+        filter_val=filter_val,
+        filter_mode=filter_mode,
+    )
+    return time.perf_counter() - t0
 
 
 def evaluate_by_duration(
     query_vecs: List[str],
     k: int,
     mode_int: int,
-    write_ann_files: bool,
     concurrency: int,
     duration: float,
-    filter_val: Optional[Any] = None,
     filter_vals: Optional[List[Any]] = None,
     filter_mode: Optional[str] = None,
+    gt_ids: Optional[List[List[str]]] = None,
 ):
     """
-    在指定时间内持续运行查询，统计 QPS 和召回率。
-    filter_vals 与 query_vecs 等长时，按对循环（多 file_id）；否则 S2/S3 用单一 filter_val。
+    在指定时间内循环跑 query 集，统计 QPS / 延迟；gt_ids 非空时同时统计召回。
+    只计时实际检索 SQL（GT 已在调用前算好）；每个 worker 复用自己的连接。
     """
-    import random
-    import itertools
+    write_ann_files = False
+    if filter_vals is None or len(filter_vals) != len(query_vecs):
+        filter_vals = [None] * len(query_vecs)
+    next_idx = 0
+    idx_lock = Lock()
 
-    if filter_vals is not None and len(filter_vals) == len(query_vecs):
-        pair_cycle = itertools.cycle(list(zip(query_vecs, filter_vals)))
-    else:
-        pair_cycle = None
-    vec_cycle = itertools.cycle(query_vecs)
-    
-    # 用于统计的共享变量
     query_count = 0
     query_count_lock = Lock()
     latencies = []
@@ -1335,62 +1353,44 @@ def evaluate_by_duration(
     recalls_lock = Lock()
     ann_query_literals = []
     all_gt_ids = []
-    ann_lock = Lock()
     start_time = time.perf_counter()
     end_time = start_time + duration
-    
+
     def worker():
         """工作线程：持续运行查询直到时间到"""
-        nonlocal query_count
-        conn = get_conn()
+        nonlocal query_count, next_idx
+        conn = get_thread_conn()
         local_count = 0
         local_latencies = []
         local_recalls = []
-        local_ann_queries = []
-        local_gt_ids = []
-        
         try:
             while time.perf_counter() < end_time:
-                if pair_cycle is not None:
-                    vec_literal, fv = next(pair_cycle)
-                else:
-                    vec_literal = next(vec_cycle)
-                    fv = filter_val
-
-                # 执行查询并计算召回率
+                with idx_lock:
+                    i = next_idx % len(query_vecs)
+                    next_idx += 1
                 try:
-                    r, gt, vec, _ = evaluate_single_query(
-                        vec_literal, k, mode_int, filter_val=fv, filter_mode=filter_mode
+                    t0 = time.perf_counter()
+                    res = get_index_result_ids(
+                        conn, query_vecs[i], k, mode_int,
+                        filter_val=filter_vals[i], filter_mode=filter_mode,
                     )
-                    local_recalls.append(r)
-                    if write_ann_files:
-                        local_ann_queries.append(vec)
-                        local_gt_ids.append(gt)
-
-                    # 执行 QPS 测试
-                    latency = evaluate_single_query_for_qps(
-                        vec_literal, k, mode_int, filter_val=fv, filter_mode=filter_mode
-                    )
-                    local_latencies.append(latency)
+                    local_latencies.append(time.perf_counter() - t0)
+                    if gt_ids is not None and gt_ids[i]:
+                        local_recalls.append(
+                            eligible_recall_at_k(gt_ids[i], _result_ids_for_gt_compare(res, gt_ids[i]), k)
+                        )
                     local_count += 1
                 except Exception as e:
-                    print(f"query failed: {e}")
+                    note_query_failure(e)
                     continue
         finally:
-            conn.close()
-            # 合并结果
             with query_count_lock:
-                nonlocal query_count
                 query_count += local_count
             with latencies_lock:
                 latencies.extend(local_latencies)
             with recalls_lock:
                 recalls.extend(local_recalls)
-            if write_ann_files:
-                with ann_lock:
-                    ann_query_literals.extend(local_ann_queries)
-                    all_gt_ids.extend(local_gt_ids)
-    
+
     print(f"running duration test for {duration}s with {concurrency} workers...")
     print(f"start time: {time.strftime('%Y-%m-%d %H:%M:%S')}")
     
@@ -1409,45 +1409,100 @@ def evaluate_by_duration(
     actual_duration = time.perf_counter() - start_time
     qps = query_count / actual_duration if actual_duration > 0 else 0.0
     
-    # 计算统计信息
-    avg_recall = sum(recalls) / len(recalls) if recalls else 0.0
-    avg_latency_ms = (sum(latencies) / len(latencies)) * 1000 if latencies else 0.0
-    min_latency_ms = min(latencies) * 1000 if latencies else 0.0
-    max_latency_ms = max(latencies) * 1000 if latencies else 0.0
-    p50_latency_ms = sorted(latencies)[len(latencies) // 2] * 1000 if latencies else 0.0
-    p95_latency_ms = sorted(latencies)[int(len(latencies) * 0.95)] * 1000 if len(latencies) > 0 else 0.0
-    p99_latency_ms = sorted(latencies)[int(len(latencies) * 0.99)] * 1000 if len(latencies) > 0 else 0.0
-    
+    global EVAL_COMPLETED
     print(f"end time: {time.strftime('%Y-%m-%d %H:%M:%S')}")
     print("==== Summary ====")
     print(f"duration       = {duration:.2f} s (requested)")
     print(f"actual time    = {actual_duration:.2f} s")
     print(f"queries        = {query_count}")
+    print(f"failed queries = {FAILED_QUERIES}")
     print(f"concurrency    = {concurrency}")
-    print(f"avg recall@{k} = {avg_recall:.4f}")
+    if gt_ids is not None:
+        avg_recall = sum(recalls) / len(recalls) if recalls else 0.0
+        print(f"avg recall@{k} = {avg_recall:.4f}")
     print(f"QPS            = {qps:.2f}")
-    print(f"latency stats:")
-    print(f"  avg         = {avg_latency_ms:.2f} ms")
-    print(f"  min         = {min_latency_ms:.2f} ms")
-    print(f"  max         = {max_latency_ms:.2f} ms")
-    print(f"  p50         = {p50_latency_ms:.2f} ms")
-    print(f"  p95         = {p95_latency_ms:.2f} ms")
-    print(f"  p99         = {p99_latency_ms:.2f} ms")
-    
-    # 导出 ann 文件（如果启用）
-    if write_ann_files and ann_query_literals:
-        mode_suffix = mode_int_to_str(mode_int)
-        query_fvecs_path = f"query_{mode_suffix}_k{k}_duration{duration:.0f}s.fvecs"
-        groundtruth_ivecs_path = f"groundtruth_{mode_suffix}_k{k}_duration{duration:.0f}s.ivecs"
-        id_mapping_path = f"id_mapping_{mode_suffix}_k{k}_duration{duration:.0f}s.txt"
-        
-        export_ann_files(
-            ann_query_literals,
-            all_gt_ids,
-            query_fvecs_path,
-            groundtruth_ivecs_path,
-            id_mapping_path,
+    print_latency_stats(latencies)
+    EVAL_COMPLETED = True
+
+
+def percentile_ms(sorted_lat: List[float], p: float) -> float:
+    """最近秩百分位（nearest-rank）：第 ceil(p*n) 个值，单位 ms。"""
+    if not sorted_lat:
+        return 0.0
+    i = max(0, min(len(sorted_lat) - 1, math.ceil(p * len(sorted_lat)) - 1))
+    return sorted_lat[i] * 1000
+
+
+def print_latency_stats(latencies: List[float]) -> None:
+    lat = sorted(latencies)
+    avg = (sum(lat) / len(lat)) * 1000 if lat else 0.0
+    print("latency stats:")
+    print(f"  avg         = {avg:.2f} ms")
+    print(f"  min         = {(lat[0] * 1000 if lat else 0.0):.2f} ms")
+    print(f"  max         = {(lat[-1] * 1000 if lat else 0.0):.2f} ms")
+    print(f"  p50         = {percentile_ms(lat, 0.50):.2f} ms")
+    print(f"  p95         = {percentile_ms(lat, 0.95):.2f} ms")
+    print(f"  p99         = {percentile_ms(lat, 0.99):.2f} ms")
+
+
+GT_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".gt_cache")
+
+
+def _table_identity() -> list:
+    """GT 缓存键里的表身份：服务器、库表、行数与向量列类型（重新导入或换基列类型后缓存失效）。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) FROM `{TABLE_NAME}`")
+            rows = cur.fetchone()[0]
+            cur.execute(
+                "SELECT column_type FROM information_schema.columns "
+                "WHERE table_schema = %s AND table_name = %s AND column_name = %s",
+                (DB_CONFIG.get("database"), TABLE_NAME, EMB_COL),
+            )
+            r = cur.fetchone()
+            ctype = r[0] if r else None
+    finally:
+        conn.close()
+    return [DB_CONFIG.get("host"), DB_CONFIG.get("port"), DB_CONFIG.get("database"), TABLE_NAME, rows, ctype]
+
+
+def load_or_compute_exact_gt(
+    query_path: Optional[str],
+    query_vecs: list,
+    filters: List[Optional[str]],
+    k: int,
+    mode_int: int,
+    concurrency: int,
+) -> List[List[str]]:
+    """每条 query 的精确 Top-K（BY RANK WITH OPTION 'mode=force'），在计时之前算好。
+    query_path 非空时按表身份、query 文件、条数、k、模式与过滤值缓存在 <repo>/.gt_cache/ 下，
+    同一张表上各检索模式复用同一份 GT；query_path 为空（库内抽样的 query）时不缓存。"""
+    path = None
+    if query_path:
+        key = json.dumps(
+            [_table_identity(), os.path.abspath(query_path), len(query_vecs),
+             k, mode_int, S3_L2_DISTANCE_MAX if mode_int == 3 else None, filters],
+            sort_keys=True, default=str,
         )
+        path = os.path.join(GT_CACHE_DIR, hashlib.sha1(key.encode()).hexdigest() + ".json")
+    if path and os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as f:
+            gt = json.load(f)
+        print(f"loaded exact filtered ground truth from {path}")
+        return gt
+    print(f"computing exact filtered ground truth (mode=force) for {len(query_vecs)} queries ...")
+    t0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        gt = list(ex.map(lambda i: fetch_ground_truth_only(query_vecs[i], k, mode_int, filters[i])[0],
+                         range(len(query_vecs))))
+    print(f"exact ground truth: {time.perf_counter() - t0:.1f} s")
+    if path:
+        os.makedirs(GT_CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(gt, f)
+        print(f"saved ground truth to {path}")
+    return gt
 
 
 def evaluate(
@@ -1477,7 +1532,9 @@ def evaluate(
     save_query_vectors: Optional[str] = None,
     load_query_vectors: Optional[str] = None,
     skip_recall: bool = False,
+    warmup: int = 0,
 ):
+    global EVAL_COMPLETED
     if database:
         apply_db_connection(database=database)
     # 每次评测前重新读取 sql_config_simple.json（阈值、预检最小行数等）
@@ -1524,8 +1581,7 @@ def evaluate(
 
     # 构造带 filter_mode 的示例 SQL
     example_sql_clean = " ".join([ln for ln in example_sql.splitlines() if not ln.strip().startswith("--")]).strip()
-    if filter_mode:
-        example_sql_clean += f" BY RANK WITH OPTION 'mode={filter_mode}'"
+    example_sql_clean += rank_suffix(filter_mode)
     print(f"[config] Example SQL: {example_sql_clean[:200]}...")
 
     mode23_filter: Optional[Any] = None
@@ -1569,12 +1625,12 @@ def evaluate(
     #   distinct_file_ids 在本地把 GT 过滤成 file_id == filter_val 的邻居。
     if query_fbin_path and groundtruth_ibin_path:
         if mode_int != 1 and ann_distribute_file_ids:
-            print(
-                f"警告: --ann-distribute-file-ids 与 --query-fbin/--groundtruth-ibin "
-                f"目前不兼容（多 file_id 需要在线 GT）；改走 DB 抽样 + 实时 GT 路径。"
-            )
-            query_fbin_path = None
-            groundtruth_ibin_path = None
+            if filter_file_id_base is None or filter_distinct_file_ids is None:
+                print(
+                    f"错误: mode={mode} 使用 --query-fbin 与 --ann-distribute-file-ids 需要 "
+                    f"--filter-file-id-base 和 --filter-distinct-file-ids（与导入时一致）。"
+                )
+                return
         elif mode_int in (2, 3):
             if mode23_filter is None or str(mode23_filter).strip() == "":
                 print(
@@ -1596,7 +1652,17 @@ def evaluate(
         )
         load_n = num_queries if num_queries and num_queries > 0 else 0
         query_vectors = load_file_based_queries(query_fbin_path, load_n)
-        if mode_int in (2, 3):
+        if mode_int in (2, 3) and ann_distribute_file_ids:
+            # 第 i 条 query 过滤 file_id = base + i % distinct；GT 为该分区内的精确 Top-K
+            # （mode=force），在计时之前算好并缓存，不计入 QPS / 延迟。
+            per_query_filters_opt = [
+                str(filter_file_id_base + i % filter_distinct_file_ids)
+                for i in range(len(query_vectors))
+            ]
+            precomputed_gt_ids = load_or_compute_exact_gt(
+                query_fbin_path, query_vectors, per_query_filters_opt, k, mode_int, concurrency
+            )
+        elif mode_int in (2, 3):
             try:
                 gt_filter_val = int(mode23_filter)
             except (TypeError, ValueError):
@@ -1792,16 +1858,43 @@ def evaluate(
         return
 
     # 如果指定了 duration，按时间运行
+    # 库内抽样 / ann 未提供 GT 时：先用 mode=force 算出精确 GT（不计时），
+    # 之后与文件 GT 走同一条计时路径，QPS / 延迟只含实际检索 SQL。
+    online_gt = False
+    if precomputed_gt_ids is None and not skip_recall:
+        precomputed_gt_ids = load_or_compute_exact_gt(
+            None, query_vecs, q_filters, k, mode_int, concurrency
+        )
+        online_gt = True
+
+    if warmup > 0 and query_vecs:
+        # 预热：先不计时地跑 warmup 条查询（按 query 集循环），让索引进入缓存
+        n_w = warmup
+        print(f"warming up with {n_w} queries (not timed) ...")
+        t_w = time.perf_counter()
+        warm_failed = []
+        def _warm(i):
+            j = i % len(query_vecs)
+            try:
+                get_index_result_ids(get_thread_conn(), query_vecs[j], k, mode_int,
+                                     filter_val=q_filters[j], filter_mode=filter_mode)
+            except Exception as e:
+                warm_failed.append(e)
+        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+            list(ex.map(_warm, range(n_w)))
+        print(f"warmup done in {time.perf_counter() - t_w:.1f} s"
+              + (f", {len(warm_failed)} failed, e.g. {warm_failed[0]}" if warm_failed else ""))
+
     if duration:
         return evaluate_by_duration(
             query_vecs,
             k,
             mode_int,
-            write_ann_files,
             concurrency,
             duration,
-            filter_val=mode23_filter,
             filter_vals=q_filters,
+            filter_mode=filter_mode,
+            gt_ids=precomputed_gt_ids,
         )
 
     # 2. 召回率 + QPS 合并为单轮：每条 query 只打一次实际检索，同时统计召回和耗时
@@ -1832,7 +1925,8 @@ def evaluate(
                 if progress_show_recall:
                     print(
                         f"[recall] processed {processed_count}/{len(query_vecs)} queries, "
-                        f"approx QPS={current_qps:.2f}, last recall@{k}={last_recall:.4f}"
+                        f"approx QPS={current_qps:.2f}, last recall@{k}="
+                        f"{'n/a' if last_recall is None else f'{last_recall:.4f}'}"
                     )
                 else:
                     print(
@@ -1841,8 +1935,11 @@ def evaluate(
                     )
                 last_log_time = now
 
-    if precomputed_gt_ids is not None:
-        # 使用文件中的 ground truth，只执行实际检索 SQL，同时记录耗时
+    if online_gt and annfiles_only and write_ann_files:
+        # 只生成 ann 文件：GT 已算好，不跑实际检索
+        pass
+    elif precomputed_gt_ids is not None:
+        # 使用已有的 ground truth（文件或上面预先算好的），只执行实际检索 SQL，同时记录耗时
         if concurrency == 1:
             for i, (vec_literal, gt_ids) in enumerate(
                 zip(query_vecs, precomputed_gt_ids)
@@ -1882,7 +1979,7 @@ def evaluate(
                         results.append((idx, r, gt, vec, latency))
                         update_progress(r)
                     except Exception as e:
-                        print(f"query failed: {e}")
+                        note_query_failure(e)
 
                 results.sort(key=lambda x: x[0])
                 for idx, r, gt, vec, latency in results:
@@ -1921,7 +2018,7 @@ def evaluate(
                             results.append((idx, latency))
                             update_progress(0.0)
                         except Exception as e:
-                            print(f"query failed: {e}")
+                            note_query_failure(e)
                     results.sort(key=lambda x: x[0])
                     for idx, latency in results:
                         latencies.append(latency)
@@ -1956,7 +2053,7 @@ def evaluate(
                             results.append((idx, gt, vec))
                             update_progress(1.0)
                         except Exception as e:
-                            print(f"query failed: {e}")
+                            note_query_failure(e)
                     results.sort(key=lambda x: x[0])
                     for idx, gt, vec in results:
                         all_gt_ids.append(gt)
@@ -1997,7 +2094,7 @@ def evaluate(
                             results.append((idx, r, gt, vec, latency))
                             update_progress(r)
                         except Exception as e:
-                            print(f"query failed: {e}")
+                            note_query_failure(e)
                     
                     results.sort(key=lambda x: x[0])
                     for idx, r, gt, vec, latency in results:
@@ -2008,11 +2105,16 @@ def evaluate(
                             all_gt_ids.append(gt)
 
     phase_end_time = time.perf_counter()
-    avg_recall = sum(recalls) / len(recalls) if recalls else 0.0
+    scored = [r for r in recalls if r is not None]
+    no_gt_queries = len(recalls) - len(scored)
+    avg_recall = sum(scored) / len(scored) if scored else 0.0
 
     # 3. 如需要，先导出 ann-benchmark 风格的 query.fvecs 和 groundtruth.ivecs 文件
     #    当使用预先计算的 ground truth 时，不再重复导出
-    if write_ann_files and precomputed_gt_ids is None:
+    if write_ann_files and online_gt:
+        ann_query_literals = list(query_vecs)
+        all_gt_ids = list(precomputed_gt_ids)
+    if write_ann_files and (precomputed_gt_ids is None or online_gt):
         # 根据 mode 和其他参数生成文件名
         mode_suffix = mode
         query_fvecs_path = f"query_{mode_suffix}_k{k}.fvecs"
@@ -2038,6 +2140,7 @@ def evaluate(
 
         if annfiles_only:
             print("ann files generated; skip QPS as annfiles_only=True.")
+            EVAL_COMPLETED = True
             return
 
     # 4. 召回与 QPS 已在一轮中完成，用同一轮耗时和 latencies 统计
@@ -2048,22 +2151,18 @@ def evaluate(
         total = 0.0
         qps = 0.0
     qpm = qps * 60.0
-    avg_latency_ms = (sum(latencies) / len(latencies)) * 1000 if latencies else 0.0
-    min_latency_ms = min(latencies) * 1000 if latencies else 0.0
-    max_latency_ms = max(latencies) * 1000 if latencies else 0.0
-    p50_latency_ms = sorted(latencies)[len(latencies) // 2] * 1000 if latencies else 0.0
-    p95_latency_ms = sorted(latencies)[int(len(latencies) * 0.95)] * 1000 if latencies else 0.0
-    p99_latency_ms = sorted(latencies)[int(len(latencies) * 0.99)] * 1000 if latencies else 0.0
 
     used_precomputed_filtered_gt = (
         precomputed_gt_ids is not None
         and mode_int in (2, 3)
         and query_fbin_path
         and groundtruth_ibin_path
+        and not ann_distribute_file_ids
     )
 
     print("==== Summary ====")
     print(f"queries        = {len(query_vecs)}")
+    print(f"failed queries = {FAILED_QUERIES}")
     print(f"concurrency    = {concurrency}")
     if used_precomputed_filtered_gt:
         avg_eligible = (
@@ -2075,18 +2174,18 @@ def evaluate(
             f"(denom=min(k, |filtered_gt|); filter_val={mode23_filter}, "
             f"avg filtered GT size={avg_eligible:.2f})"
         )
+    elif skip_recall:
+        print("avg recall     = n/a (--skip-recall)")
     else:
-        print(f"avg recall@{k} = {avg_recall:.4f}")
+        gt_kind = "exact filtered GT, mode=force" if mode_int in (2, 3) and (online_gt or ann_distribute_file_ids) else "GT"
+        print(f"avg recall@{k} = {avg_recall:.4f} (denom=min(k, |GT|); {gt_kind})")
+    if no_gt_queries:
+        print(f"queries without GT = {no_gt_queries} (empty ground truth, not in avg recall)")
     print(f"QPS            = {qps:.2f}")
     print(f"QPM            = {qpm:.2f}")
     print(f"total time    = {total:.2f} s")
-    print(f"latency stats:")
-    print(f"  avg         = {avg_latency_ms:.2f} ms")
-    print(f"  min         = {min_latency_ms:.2f} ms")
-    print(f"  max         = {max_latency_ms:.2f} ms")
-    print(f"  p50         = {p50_latency_ms:.2f} ms")
-    print(f"  p95         = {p95_latency_ms:.2f} ms")
-    print(f"  p99         = {p99_latency_ms:.2f} ms")
+    print_latency_stats(latencies)
+    EVAL_COMPLETED = True
 
 
 def parse_args() -> argparse.Namespace:
@@ -2234,8 +2333,21 @@ def parse_args() -> argparse.Namespace:
         "--filter-mode",
         type=str,
         default=None,
-        choices=["pre", "post", "force", "include"],
-        help="SQL 后缀模式：pre（预过滤）、post（后过滤）、force（强制精确搜索）、include（INCLUDE 列过滤）",
+        choices=FILTER_MODES,
+        help="SQL 后缀 BY RANK WITH OPTION 'mode=...'：pre / post / force（精确）/ include（= iterative）/ iterative / iterative_filter（ivfflat，过滤列须在 INCLUDE 中）/ auto",
+    )
+    parser.add_argument(
+        "--warmup",
+        type=int,
+        default=0,
+        help="计时前不计时地先跑 N 条查询（按 query 集循环），排除索引冷缓存的影响（默认 0）",
+    )
+    parser.add_argument(
+        "--rank-option",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="追加到 BY RANK WITH OPTION 的检索参数，可多次：itopk / max_itopk（hnsw、cagra、IVF）、nprobe / max_nprobe（ivfflat、ivfpq）",
     )
     parser.add_argument(
         "--query-fbin",
@@ -2329,8 +2441,10 @@ def bootstrap_eval_config(args: argparse.Namespace) -> Optional[str]:
         return None
     if not os.path.isfile(args.config):
         return f"配置文件不存在: {args.config}"
+    from run_vector_test import resolve_dataset_paths
+
     with open(args.config, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
+        cfg = resolve_dataset_paths(json.load(f))
     args._index_config = cfg
 
     for key in ("host", "port", "user", "password", "database"):
@@ -2352,6 +2466,12 @@ def bootstrap_eval_config(args: argparse.Namespace) -> Optional[str]:
 
 if __name__ == "__main__":
     args = parse_args()
+    for _opt in args.rank_option:
+        _k, _, _v = _opt.partition("=")
+        if _k not in RANK_OPTION_KEYS or not _v.isdigit():
+            print(f"错误: --rank-option 需要 key=正整数，key 为 {', '.join(RANK_OPTION_KEYS)}；收到 {_opt!r}")
+            raise SystemExit(1)
+    RANK_OPTIONS[:] = args.rank_option
     cfg_err = bootstrap_eval_config(args)
     if cfg_err:
         print(f"错误: {cfg_err}")
@@ -2401,5 +2521,11 @@ if __name__ == "__main__":
         save_query_vectors=args.save_query_vectors,
         load_query_vectors=args.load_query_vectors,
         skip_recall=args.skip_recall,
+        warmup=args.warmup,
     )
-
+    if not EVAL_COMPLETED:
+        print("ERROR: 评测未完成（见上方错误）。")
+        raise SystemExit(1)
+    if FAILED_QUERIES:
+        print(f"ERROR: {FAILED_QUERIES} 条查询失败。")
+        raise SystemExit(2)

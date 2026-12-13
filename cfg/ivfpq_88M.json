@@ -28,10 +28,10 @@
   },
   "dataset": {
     "base_fbin": [
-      "/home/ubuntu/github/vector_benchmark/data/wiki_all_88M/base.88M.fbin"
+      "wiki_all_88M/base.88M.fbin"
     ],
-    "query_fbin": "/home/ubuntu/github/vector_benchmark/data/wiki_all_88M/queries.fbin",
-    "groundtruth_ibin": "/home/ubuntu/github/vector_benchmark/data/wiki_all_88M/groundtruth.88M.neighbors.ibin",
+    "query_fbin": "wiki_all_88M/queries.fbin",
+    "groundtruth_ibin": "wiki_all_88M/groundtruth.88M.neighbors.ibin",
     "id_offset": 1
   }
 }

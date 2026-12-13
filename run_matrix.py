@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""run_matrix.py — wiki_all benchmark matrix driver (ivfflat / ivfpq / cagra).
+"""run_matrix.py — wiki_all benchmark matrix driver (ivfflat / ivfpq / cagra / hnsw).
 
 Sweeps base column type x index quantization for ONE index algorithm, recording
 index build time, recall@k and search latency/QPS.
@@ -48,6 +48,12 @@ PASSES = 4          # query passes per cell: pass1=cold, warm = median(pass2..N)
 # index, not the narrow one (and an outright error, since upcasting is rejected in
 # schema.go). 'none' omits the QUANTIZATION clause so entries = base type.
 def cells(algo):
+    if algo == "hnsw":
+        # CPU hnsw: f32 base, and the f32 base quantized to each narrower type
+        # (int8/uint8 are L2-only; op_type is l2 here).
+        out = [("base", "f32", "none")]
+        out += [("quant", "f32", q) for q in ["float16", "bf16", "int8", "uint8"]]
+        return out
     if algo == "ivfflat":
         # CPU ivfflat supports every base type + every narrow quantization.
         out = [("base", b, "none") for b in ["f32", "f16", "bf16", "int8", "uint8"]]
@@ -126,7 +132,7 @@ def make_cfg(algo, base_type, quant, database, tmpl, data_root, distribution):
             "kmeans_train_percent": tun.get("kmeans_train_percent", 10),
             "kmeans_max_iteration": tun.get("kmeans_max_iteration", 20),
         }
-        cfg["env"] = {"probe_limit": tun["probe_ivfflat"], "ivf_preload_entries": 0}
+        cfg["env"] = {"probe_limit": tun["probe_ivfflat"]}
     elif algo == "ivfpq":
         cfg["index"] = {
             "name": "idx_l2", "type": "ivfpq", "lists": tun["ivfpq_lists"],
@@ -137,6 +143,16 @@ def make_cfg(algo, base_type, quant, database, tmpl, data_root, distribution):
         }
         cfg["env"] = {"experimental_ivfpq_index": 1, "probe_limit": tun["probe_ivfpq"],
                       "ivfpq_batch_window": 0}
+    elif algo == "hnsw":
+        hn = tun.get("hnsw", {})
+        cfg["index"] = {
+            "name": "idx_l2", "type": "hnsw",
+            "m": hn.get("m", 100), "ef_construction": hn.get("ef_construction", 400),
+            "ef_search": hn.get("ef_search", 200),
+            "op_type": "vector_l2_ops", "quantization": qval,
+            "max_index_capacity": hn.get("max_index_capacity", 0),
+        }
+        cfg["env"] = {"experimental_hnsw_index": 1}
     elif algo == "cagra":
         cg = tun["cagra"]
         cfg["index"] = {
@@ -177,6 +193,7 @@ def parse_recall(out):
     m = {}
     for pat, key in [(r"avg recall@\d+\s*=\s*([\d.]+)", "recall"),
                      (r"^QPS\s*=\s*([\d.]+)", "qps"),
+                     (r"^failed queries\s*=\s*(\d+)", "failed"),
                      (r"avg\s*=\s*([\d.]+)\s*ms", "lat_avg"),
                      (r"p50\s*=\s*([\d.]+)\s*ms", "lat_p50"),
                      (r"p95\s*=\s*([\d.]+)\s*ms", "lat_p95"),
@@ -271,8 +288,11 @@ def run_one_cell(tag, algo, scale, kind, base, quant, db, tmpl, data_root, distr
     # tanks the cell).
     passes_met = []
     for pi in range(PASSES):
-        _rc, out, _ = run_recall()
+        rc, out, _ = run_recall()
         m = parse_recall(out)
+        m["rc"] = rc
+        if rc:
+            print(out[-1500:])
         passes_met.append(m)
         print(f"   pass{pi+1}: qps={m.get('qps')} recall@{K}={m.get('recall')} "
               f"p50={m.get('lat_p50')}ms", flush=True)
@@ -292,7 +312,9 @@ def run_one_cell(tag, algo, scale, kind, base, quant, db, tmpl, data_root, distr
            "recall": warm_recall,
            "qps_cold": cold.get("qps"), "qps_warm": warm_qps,
            "p50_cold": cold.get("lat_p50"), "p50_warm": warm_p50,
-           "qps_passes": [m.get("qps") for m in passes_met]}
+           "qps_passes": [m.get("qps") for m in passes_met],
+           "failed_queries": sum(int(m.get("failed") or 0) for m in passes_met),
+           "failed_passes": sum(1 for m in passes_met if m.get("rc"))}
     print(f"   -> build={build_s:.1f}s recall@{K}={warm_recall} "
           f"qps_cold={cold.get('qps')} qps_warm={warm_qps} (median of {len(warm_passes)} warm) "
           f"p50: {cold.get('lat_p50')}->{warm_p50}ms")
@@ -347,7 +369,7 @@ def phase_matrix(tag, algo, scale, tmpl, data_root, distribution, create_table, 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--phase", required=True, choices=["import", "matrix"])
-    ap.add_argument("--algo", default="ivfflat", choices=["ivfflat", "ivfpq", "cagra"],
+    ap.add_argument("--algo", default="ivfflat", choices=["ivfflat", "ivfpq", "cagra", "hnsw"],
                     help="index algorithm; selects index params + valid cell-set")
     ap.add_argument("--scale", default="1M", choices=["1M", "10M", "88M"],
                     help="dataset scale; loads cfg/templates/<scale>.json")
@@ -357,6 +379,8 @@ if __name__ == "__main__":
     ap.add_argument("--data-root", default=DEFAULT_DATA_ROOT,
                     help=f"root for relative dataset paths in the template (default: {DEFAULT_DATA_ROOT})")
     ap.add_argument("--tag", default=None, help="bench_matrix_{tag}.json (default: --algo)")
+    ap.add_argument("--max-index-capacity", type=int, default=None,
+                    help="hnsw: rows per sub-index (overrides the template; 0 = sized from memory)")
     ap.add_argument("--passes", type=int, default=PASSES,
                     help="query passes per cell (pass1=cold, warm=median(rest))")
     ap.add_argument("--base", default="all",
@@ -377,6 +401,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
 
     tmpl = load_template(a.scale)
+    if a.max_index_capacity is not None:
+        tmpl["tuning"].setdefault("hnsw", {})["max_index_capacity"] = a.max_index_capacity
     distribution = a.distribution or tmpl["tuning"].get("distribution_mode", "single")
     tag = a.tag or a.algo
     PASSES = a.passes

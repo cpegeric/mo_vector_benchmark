@@ -44,6 +44,11 @@ def attach_dataset_fields(args: Any, cfg: dict) -> None:
 
     args.s3 = resolve_s3_config(args, cfg)
 
+    # cfg.dataset.csv：gen_csv 的默认输出 / import 的默认 LOAD DATA 输入（CLI --csv 优先）
+    if not getattr(args, "csv", None) and not getattr(args, "input_csv_prefix", None):
+        if dataset.get("csv"):
+            args.csv = dataset["csv"]
+
     if not hasattr(args, "batch_size") or args.batch_size is None:
         args.batch_size = 20000
     if not hasattr(args, "file_id_base") or args.file_id_base is None:
@@ -77,6 +82,11 @@ def recall_allows_missing_filter_val(args: Any) -> bool:
         return False
 
     if getattr(args, "query_filters", None):
+        return True
+
+    # 与 eval 一致：query.fvecs 旁的同名 .filters.txt（ann 子命令的产物）
+    qf = getattr(args, "query_fvecs", None)
+    if qf and qf.endswith(".fvecs") and os.path.isfile(qf[: -len(".fvecs")] + ".filters.txt"):
         return True
 
     cfg = getattr(args, "_index_config", None) or {}
@@ -272,6 +282,11 @@ def run_import_step(args: Any, log_prefix: str = "[pipeline]") -> Tuple[str, Any
 
     from run_vector_test import run_wiki_import
 
+    print(
+        f"{log_prefix} 警告: 未配置 CSV（--csv / cfg.dataset.csv）或 S3，改用 fbin 逐批 INSERT，"
+        f"百万行以上很慢；建议先 gen_csv 再用 LOAD DATA 导入。",
+        flush=True,
+    )
     return "import (fbin INSERT)", lambda: run_wiki_import(args)
 
 

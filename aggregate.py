@@ -9,8 +9,8 @@ uint8 base cells and the bf16 quant cell (rejected at CREATE), shown as '-'.
 import json, os, math
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TAGS = ["ivfflat", "ivfpq", "cagra"]
-LBL = {"ivfflat": "IVFFLAT(cpu)", "ivfpq": "IVF-PQ(gpu)", "cagra": "CAGRA(gpu)"}
+TAGS = ["ivfflat", "hnsw", "ivfpq", "cagra"]
+LBL = {"ivfflat": "IVFFLAT(cpu)", "hnsw": "HNSW(cpu)", "ivfpq": "IVF-PQ(gpu)", "cagra": "CAGRA(gpu)"}
 
 data = {}
 for t in TAGS:

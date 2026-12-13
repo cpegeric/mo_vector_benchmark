@@ -1,0 +1,33 @@
+{
+  "host": "127.0.0.1",
+  "port": 6001,
+  "user": "dump",
+  "password": "111",
+  "database": "jst_app_wiki",
+  "table": "historical_file_blocks_wiki",
+  "index": {
+    "name": "idx_l2",
+    "type": "ivfflat",
+    "lists": 1000,
+    "op_type": "vector_l2_ops",
+    "quantization": "float32",
+    "kmeans_train_percent": 10,
+    "kmeans_max_iteration": 20,
+    "include": [
+      "file_id"
+    ]
+  },
+  "dimension": 768,
+  "env": {
+    "probe_limit": 32
+  },
+  "dataset": {
+    "csv": "wiki_all_1M/wiki_1M.csv",
+    "base_fbin": [
+      "wiki_all_1M/base.1M.fbin"
+    ],
+    "query_fbin": "wiki_all_1M/queries.fbin",
+    "groundtruth_ibin": "wiki_all_1M/groundtruth.1M.neighbors.ibin",
+    "id_offset": 1
+  }
+}

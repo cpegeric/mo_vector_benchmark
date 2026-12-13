@@ -26,6 +26,12 @@
       "intermediate_graph_degree": 256,
       "graph_degree": 64,
       "itopk_size": 256
+    },
+    "hnsw": {
+      "m": 100,
+      "ef_construction": 400,
+      "ef_search": 200,
+      "max_index_capacity": 0
     }
   }
 }

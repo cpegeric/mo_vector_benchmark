@@ -138,10 +138,12 @@ def build_args(cli) -> SimpleNamespace:
     ns.k = cli.k
     ns.concurrency = cli.concurrency
     ns.filter_val = cli.filter_val
-    ns.duration = None
+    ns.duration = cli.duration
     ns.distribute_file_ids = getattr(cli, "distribute_file_ids", False)
     ns.max_distinct_file_ids = getattr(cli, "max_distinct_file_ids", 50)
     ns.filter_mode = cli.filter_mode
+    ns.rank_option = cli.rank_option
+    ns.warmup = cli.warmup
     ns.filter_file_id_base = cli.filter_file_id_base
     ns.filter_distinct_file_ids = cli.filter_distinct_file_ids
     ns.query_fbin = getattr(cli, "query_fbin", None)
@@ -175,15 +177,18 @@ def _gen_csv(ns: SimpleNamespace, cli) -> int:
         if not os.path.exists(p):
             print(f"错误: base_fbin 文件不存在: {p}")
             return 1
-    if not cli.output and not cli.output_csv_prefix:
-        print("错误: gen_csv 需要 --output 或 --output-csv-prefix 之一。")
+    output = cli.output
+    if not output and not cli.output_csv_prefix:
+        output = ((ns._index_config or {}).get("dataset") or {}).get("csv")
+    if not output and not cli.output_csv_prefix:
+        print("错误: gen_csv 需要 --output、--output-csv-prefix 或 cfg.dataset.csv 之一。")
         return 1
     if cli.output and cli.output_csv_prefix:
         print("错误: --output 与 --output-csv-prefix 不能同时指定。")
         return 1
     convert_fbin_to_csv(
         fbin_path=ns.fbin,
-        output_file=cli.output,
+        output_file=output,
         output_prefix=cli.output_csv_prefix,
         expected_dim=cli.expected_dim,
         batch_size=cli.gen_batch_size,
@@ -271,9 +276,28 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--filter-mode",
-        choices=["pre", "post", "force", "include"],
+        choices=["pre", "post", "force", "include", "iterative", "iterative_filter", "auto"],
         default=None,
-        help="SQL 后缀：BY RANK WITH OPTION 'mode=pre|post|force|include'（可选）",
+        help="SQL 后缀 BY RANK WITH OPTION 'mode=...'：pre / post / force（精确）/ include（= iterative）/ iterative / iterative_filter（ivfflat，过滤列须在 INCLUDE 中）/ auto（可选）",
+    )
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="recall：循环查询集 S 秒测稳定吞吐（只计时检索 SQL；有 GT 时同时统计召回）",
+    )
+    parser.add_argument(
+        "--warmup",
+        type=int,
+        default=0,
+        help="计时前不计时地先跑 N 条查询（按 query 集循环），排除冷缓存（默认 0）",
+    )
+    parser.add_argument(
+        "--rank-option",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="追加到 BY RANK WITH OPTION 的检索参数，可多次：itopk / max_itopk、nprobe / max_nprobe",
     )
     parser.add_argument(
         "--filter-file-id-base",

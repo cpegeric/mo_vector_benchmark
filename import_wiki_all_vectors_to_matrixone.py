@@ -122,6 +122,7 @@ def main() -> None:
     ap.add_argument("--skip-rows", type=int, default=0, help="跳过前 K 条向量（断点续导）")
     ap.add_argument("--max-rows", type=int, default=None, help="最多导入条数（默认读完整个文件可用部分）")
     ap.add_argument("--file-id-base", type=int, default=20_000_000)
+    ap.add_argument("--distinct-file-ids", type=int, default=DISTINCT_FILE_IDS, help="file_id 取值个数（默认 50）")
     ap.add_argument("--page-num-mod", type=int, default=800)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
@@ -159,7 +160,7 @@ def main() -> None:
     )
 
     total_done = 0
-    global_i = 1  # 跨文件的 1-based 全局行号
+    global_i = args.skip_rows + 1  # 跨文件的 1-based 全局行号（续导时从 skip_rows+1 起，file_id 与全量导入一致）
     try:
         with conn.cursor() as cur:
             for pi, path in enumerate(args.fbin):
@@ -181,7 +182,7 @@ def main() -> None:
                         i = global_i + j
                         vec = mat[j]
                         emb_str = _emb_literal_from_vec(vec)
-                        fid = args.file_id_base + (i - 1) % DISTINCT_FILE_IDS
+                        fid = args.file_id_base + (i - 1) % args.distinct_file_ids
                         pnum = (i - 1) % args.page_num_mod + 1
                         batch.append(
                             (

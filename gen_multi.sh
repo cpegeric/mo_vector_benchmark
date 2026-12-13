@@ -8,12 +8,8 @@
 #   ./gen_88m.sh -i data/wiki_all_88M/base.88M.fbin -o data/wiki_all_88M/wiki_88M_part
 #   -> writes wiki_88M_part0.csv ... wiki_88M_part9.csv
 #
-# NOTE on id uniqueness:
-#   gen.py writes each row's `id` column starting from 1 in every process, so
-#   ids will collide across shards. If the target table uses `id` as a PK, you
-#   must either (a) change col-1 to \N and let MatrixOne AUTO_INCREMENT assign
-#   ids on LOAD, or (b) patch gen.py so global_i starts at skip_rows + 1.
-
+# Each shard's gen.py numbers ids from its --skip-rows + 1, so ids (and file_ids)
+# are globally consistent across shards; LOAD every shard into the same table.
 set -euo pipefail
 
 SHARDS=10

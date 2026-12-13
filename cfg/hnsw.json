@@ -18,9 +18,12 @@
     "experimental_hnsw_index": 1
   },
   "dataset": {
-    "base_fbin": ["/path/to/wiki_all_1M.fbin"],
-    "query_fbin": "/path/to/queries.fbin",
-    "groundtruth_ibin": "/path/to/groundtruth.neighbors.ibin",
+    "csv": "wiki_all_1M/wiki_1M.csv",
+    "base_fbin": [
+      "wiki_all_1M/base.1M.fbin"
+    ],
+    "query_fbin": "wiki_all_1M/queries.fbin",
+    "groundtruth_ibin": "wiki_all_1M/groundtruth.1M.neighbors.ibin",
     "id_offset": 1
   }
 }
