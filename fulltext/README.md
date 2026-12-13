@@ -75,7 +75,7 @@ All take `--config ftcfg/ft2.json` (`{host,port,user,password}`) and `--data dat
 | `fulltext_vs_fulltext2_bench.py` | classic vs fulltext2: build (time-until-searchable) + NL `MATCH` latency |
 | `fulltext2_topk_bench.py` | Block-Max WAND top-k: boolean-OR + `ORDER BY score LIMIT k` at k=10/100/1000 |
 | `retrieval_topk_3way.py` | 3-way ranked top-k: `fulltext` / `fulltext2` / `bm25`, each in its native query form (`MATCH … IN BOOLEAN MODE` vs `bm25(col) AGAINST(…)`); needs `experimental_bm25_index` |
-| `phrase_precision.py` | **fulltext2 vs bm25 divergence** — CJK phrase precision. A Chinese query gojieba-tokenizes into several tokens; fulltext2 matches them as an EXACT positional phrase, bm25 as BAG-OF-WORDS. Measures P@1/MRR of the true source doc + candidate-set size across CJK window lengths. The gap opens at ≥4 chars (≥2 tokens); on ranked-OR the two are identical, so this is *the* test that separates them. `--data data/wiki_zh_2f` |
+| `phrase_precision.py` | **fulltext2 vs bm25 divergence** — CJK phrase precision. A Chinese query gojieba-tokenizes into several tokens; fulltext2 matches them as an EXACT positional phrase, bm25 as BAG-OF-WORDS. Measures P@1/MRR of the true source doc + candidate-set size across CJK window lengths. The gap opens at ≥4 chars (≥2 tokens); on ranked-OR the two are identical, so this is *the* test that separates them. `--data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f` |
 | `nl_singleword_bench.py` | single-word NL latency |
 | `fulltext2_cdc_ingest_bench.py` | async CDC ingest throughput / catch-up |
 | `fulltext2_idxcron_test.py` | idxcron MERGE/REBUILD maintenance |

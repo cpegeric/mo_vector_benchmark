@@ -22,7 +22,7 @@ contiguous W-character window and ask each engine for it. Metrics per engine:
   P@1 / MRR   does the true source doc rank at the top
   cand        how many docs the engine matches (bm25's superset is far larger)
 
-  python fulltext/phrase_precision.py --config ftcfg/ft2.json --data data/wiki_zh_2f
+  python fulltext/phrase_precision.py --config ftcfg/ft2.json --data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f
 """
 import argparse
 import json
@@ -110,7 +110,7 @@ def rank_and_cand(cur, engine, phrase, k):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--data", default="data/wiki_zh_2f")
+    ap.add_argument("--data", default="/Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f")
     ap.add_argument("--widths", default="3,4,6,8", help="CJK phrase window lengths (chars)")
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--limit", type=int, default=0)

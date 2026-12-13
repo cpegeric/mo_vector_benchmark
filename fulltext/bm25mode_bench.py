@@ -17,7 +17,7 @@ raw query (it tokenizes internally with the same gojieba dict).
 Reports latency (p50/avg) and top-k result OVERLAP (Jaccard) — near-1.0 ⇒ the
 position-free fulltext2 index is a drop-in for bm25.
 
-  python fulltext/bm25mode_bench.py --config ftcfg/ft2.json --data data/wiki_zh_20k
+  python fulltext/bm25mode_bench.py --config ftcfg/ft2.json --data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_20k
 """
 import argparse
 import json
@@ -89,7 +89,7 @@ def build(cfg, csv, engine):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--data", default="data/wiki_zh_20k")
+    ap.add_argument("--data", default="/Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_20k")
     ap.add_argument("--toks", type=int, default=4, help="query tokens per query")
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--limit", type=int, default=0)

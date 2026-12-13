@@ -13,7 +13,7 @@ MATCH with a LIMIT the planner pushes into the search TVF. Latency is the compar
 the three don't return identical sets (bm25 is pure bag-of-words; boolean-OR is a
 match-set then top-k), which is expected for different retrieval models.
 
-  python fulltext/retrieval_topk_3way.py --config ftcfg/ft2.json --data data/wiki_en_20k
+  python fulltext/retrieval_topk_3way.py --config ftcfg/ft2.json --data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/en/wiki_en_20k
 """
 import argparse
 import json
@@ -31,9 +31,6 @@ ENGINES = {
     "fulltext2": ("CREATE FULLTEXT2 INDEX ft ON t(body) WITH PARSER {parser}",
                   "SELECT id FROM t WHERE MATCH(body) AGAINST('{q}' IN BOOLEAN MODE) LIMIT {k}",
                   "SELECT COUNT(*) FROM t WHERE MATCH(body) AGAINST('{p}' IN BOOLEAN MODE)"),
-    "bm25":      ("CREATE INDEX ft USING bm25 ON t(body) WITH PARSER {parser}",
-                  "SELECT id FROM t WHERE bm25(body) AGAINST('{q}') LIMIT {k}",
-                  "SELECT COUNT(*) FROM (SELECT id FROM t WHERE bm25(body) AGAINST('{p}') LIMIT 1) x"),
 }
 
 
@@ -104,8 +101,8 @@ def pctl(a, p):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--data", default="data/wiki_en_20k")
-    ap.add_argument("--engines", default="fulltext,fulltext2,bm25")
+    ap.add_argument("--data", default="/Volumes/CORSAIR/work/mo/data/fulltext/wiki/en/wiki_en_20k")
+    ap.add_argument("--engines", default="fulltext,fulltext2")
     ap.add_argument("--parser", default="gojieba", help="index tokenizer: gojieba (word) or ngram (CJK 3-gram)")
     ap.add_argument("--ks", default="10,100,1000")
     args = ap.parse_args()

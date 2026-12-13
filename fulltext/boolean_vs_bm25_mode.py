@@ -15,7 +15,7 @@ the mode, so this measures the latency (and result-set size) of each on identica
 
 Same index, same queries — so the delta is purely phrase-positional vs bag-of-words work.
 
-  python fulltext/boolean_vs_bm25_mode.py --config ftcfg/ft2.json --data data/wiki_zh_2f
+  python fulltext/boolean_vs_bm25_mode.py --config ftcfg/ft2.json --data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f
 """
 import argparse
 import json
@@ -51,7 +51,7 @@ def cjk_window(sentence, w):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--data", default="data/wiki_zh_2f")
+    ap.add_argument("--data", default="/Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f")
     ap.add_argument("--width", type=int, default=6, help="CJK phrase window length (chars)")
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--limit", type=int, default=0)
