@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Hybrid benchmark: vector search filtered by a fulltext MATCH, on one table with a
-fulltext2 index on the text and a vector index on the embedding (ivfflat, hnsw, or on a
+fulltext2 index on the text (--parser, gojieba by default) and a vector index on the embedding (ivfflat, hnsw, or on a
 GPU build ivfpq and cagra).
 
 Data: the Chinese RAG corpus from fulltext/rag_corpus.py (<data>.hybrid.csv, base and
@@ -26,6 +26,9 @@ Query kinds (--kinds):
   each ft_* kind runs once per --modes value (BY RANK WITH OPTION 'mode=...'): auto, the
   default users get, then pre, iterative and post. iterative_filter is left out (MATCH is
   not an INCLUDE column) and so is force (the exact answer is computed with numpy).
+
+Relevance: when the queries carry their relevant documents (fulltext/rag12k_corpus.py), the
+vec and fusion kinds also report recall@k and MRR of the relevant passage.
 
 Exact answers: the vectors are L2-normalized, so l2_distance order is computed with numpy.
 For a filtered query the filter's rows come from MATCH itself (fulltext matching is exact),
@@ -109,7 +112,8 @@ def cmd_load(args, cfg):
 def cmd_index(args, cfg):
     cur = connect(cfg, args.db).cursor()
     out = {}
-    for name, ddl in (("fulltext", "CREATE FULLTEXT2 INDEX ft ON t(body) WITH PARSER gojieba"),
+    ft_ddl = "CREATE FULLTEXT2 INDEX ft ON t(body)" + (f" WITH PARSER {args.parser}" if args.parser else "")
+    for name, ddl in (("fulltext", ft_ddl),
                       ("vector", vindex_ddl(args))):
         t0 = time.time()
         cur.execute(ddl)
@@ -273,6 +277,7 @@ def cmd_bench(args, cfg, meta):
                 run_pass(cfg, args.db, args.set, sqls, args.concurrency)
             wall, res = run_pass(cfg, args.db, args.set, sqls, args.concurrency)
             recalls, inelig, short, per = [], 0, 0, []
+            rel_hits, rel_rr = [], []
             for (term, i, allowed), gt, (ms, got, err) in zip(work, gts, res):
                 bad = sum(1 for x in got if allowed is not None and x not in allowed)
                 if not err:
@@ -282,6 +287,11 @@ def cmd_bench(args, cfg, meta):
                     short += int(len(got) < want)
                     if gt:
                         recalls.append(len(set(got) & set(gt)) / len(gt))
+                    if kind in ("vec", "fusion") and "relevant" in hq[i]:
+                        rel = set(hq[i]["relevant"])
+                        ranks = [n for n, x in enumerate(got, 1) if x in rel]
+                        rel_hits.append(1.0 if ranks else 0.0)
+                        rel_rr.append(1.0 / ranks[0] if ranks else 0.0)
                 per.append({"query": hq[i]["id"], "term": term, "matches": None if allowed is None else len(allowed),
                             "ids": got, "gt": gt, "ms": round(ms, 2), "ineligible": bad, "error": err})
             lat = [ms for ms, _, e in res if not e]
@@ -294,10 +304,15 @@ def cmd_bench(args, cfg, meta):
                 r["median_matches"] = statistics.median(len(a) for _, _, a in work) if work else None
             if errors:
                 r["first_error"] = errors[0]
+            if rel_hits:
+                r["rel_recall"] = round(statistics.mean(rel_hits), 4)
+                r["mrr"] = round(statistics.mean(rel_rr), 4)
             out["kinds"][name] = r
             print(f"[{name}] n={len(sqls)} err={len(errors)} qps={r['qps']} p50={fmt(r['p50_ms'])} "
                   f"p90={fmt(r['p90_ms'])} recall@{args.k}={r['recall']} ineligible={inelig} short={short}"
-                  + (f" median_matches={r['median_matches']}" if "median_matches" in r else ""), flush=True)
+                  + (f" median_matches={r['median_matches']}" if "median_matches" in r else "")
+                  + (f" recall@{args.k}(relevant)={r['rel_recall']} mrr={r['mrr']}" if "rel_recall" in r else ""),
+                  flush=True)
             if errors:
                 print(f"[{name}] first error: {errors[0]}", flush=True)
     with open(args.out, "w") as f:
@@ -330,6 +345,10 @@ def print_compare(a, b, recall_tol=0.02, slower=0.10):
             failures.append(f"{kind}: missing in head")
             continue
         checks = f"ineligible {ka['ineligible']} -> {kb['ineligible']}, short {ka['short']} -> {kb['short']}, errors {ka['errors']} -> {kb['errors']}"
+        if "rel_recall" in ka:
+            checks += f", recall(relevant) {ka['rel_recall']} -> {kb.get('rel_recall')}, mrr {ka['mrr']} -> {kb.get('mrr')}"
+            if (kb.get("rel_recall") or 0) < ka["rel_recall"] - recall_tol:
+                failures.append(f"{kind}: recall of the relevant passage {ka['rel_recall']} -> {kb.get('rel_recall')}")
         print(f"{kind:18s} {ka['qps']:9.1f} {kb['qps']:9.1f} {fmt(ka['p50_ms']):>9s} {fmt(kb['p50_ms']):>9s} "
               f"{str(ka['recall']):>11s} {str(kb['recall']):>11s}  {checks}")
         if kb["ineligible"]:
@@ -372,6 +391,8 @@ def main():
     ap.add_argument("--config", help="{host,port,user,password} JSON")
     ap.add_argument("--data", help="prefix written by fulltext/rag_corpus.py")
     ap.add_argument("--db", default=None, help="database (default hybrid_<vindex>)")
+    ap.add_argument("--parser", default="gojieba",
+                    help="fulltext2 WITH PARSER value; empty for the default parser (English)")
     ap.add_argument("--vindex", choices=["ivfflat", "hnsw", "ivfpq", "cagra"], default="ivfflat",
                     help="ivfpq and cagra need a GPU build of MatrixOne")
     ap.add_argument("--lists", type=int, default=256, help="ivfflat / ivfpq lists")

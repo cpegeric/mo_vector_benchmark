@@ -19,6 +19,11 @@
       "parser": "gojieba"
     },
     {
+      "name": "rag12k_fulltext2",
+      "data": "rag12k",
+      "index": "fulltext2"
+    },
+    {
       "name": "zh_rag_hybrid_ivfflat",
       "type": "hybrid",
       "data": "zh_rag",
@@ -29,6 +34,24 @@
       "type": "hybrid",
       "data": "zh_rag",
       "vindex": "hnsw"
+    },
+    {
+      "name": "rag12k_hybrid_ivfflat",
+      "type": "hybrid",
+      "data": "rag12k",
+      "vindex": "ivfflat",
+      "lists": 100,
+      "parser": "",
+      "rank_options": [
+        "nprobe=20"
+      ]
+    },
+    {
+      "name": "rag12k_hybrid_hnsw",
+      "type": "hybrid",
+      "data": "rag12k",
+      "vindex": "hnsw",
+      "parser": ""
     }
   ],
   "large_cases": [
@@ -50,6 +73,24 @@
       "type": "hybrid",
       "data": "zh_rag",
       "vindex": "cagra"
+    },
+    {
+      "name": "rag12k_hybrid_ivfpq",
+      "type": "hybrid",
+      "data": "rag12k",
+      "vindex": "ivfpq",
+      "lists": 100,
+      "parser": "",
+      "rank_options": [
+        "nprobe=20"
+      ]
+    },
+    {
+      "name": "rag12k_hybrid_cagra",
+      "type": "hybrid",
+      "data": "rag12k",
+      "vindex": "cagra",
+      "parser": ""
     }
   ]
 }

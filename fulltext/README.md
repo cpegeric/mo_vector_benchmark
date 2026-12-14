@@ -8,6 +8,7 @@ speed (QPS, p50/p90) together with result quality. Run them from the repo root.
 | `pmc_corpus.py` | Rally `pmc` corpus (PubMed Central articles), 25% or 100% |
 | `wiki_corpus.py` | Wikipedia corpus (en or zh) from a dump |
 | `rag_corpus.py` | Chinese RAG chunks with their bge-m3 vectors (also for the hybrid benchmark) |
+| `rag12k_corpus.py` | English RAG passages with real questions and their relevant passage (neural-bridge/rag-dataset-12000); `--embed` adds bge-m3 vectors |
 | `gen_fulltext_data.py` | synthetic Zipfian corpus with planted ground-truth sentences |
 | `acceptance.py` | the fixed acceptance suite: run it on two builds and compare |
 | `ft_bench.py` | load, index, benchmark, and compare one case |
@@ -95,6 +96,7 @@ Query kinds (`--kinds`; the default is all kinds the index supports):
 | `bm25` | `MATCH(body) AGAINST('<terms>' IN BM25 MODE)`, `ORDER BY score DESC LIMIT k`; fulltext2 only | every term query |
 | `nl` | `MATCH(body) AGAINST('<term>')`, `ORDER BY score DESC LIMIT k` | single-term queries (a multi-term natural-language query is a phrase) |
 | `phrase` | `MATCH(body) AGAINST('"<sentence>"' IN BOOLEAN MODE)`, every match | every oracle sentence |
+| `relevance` | `MATCH(body) AGAINST('<question words>' IN BM25 MODE)`, `ORDER BY score DESC LIMIT k` | every question of `<data>.qrels.json` (rag12k); reports recall@k and MRR of the relevant passage |
 
 For each kind, `bench` runs `--warmup` untimed passes and then one timed pass over
 `--concurrency` connections. It reports:
@@ -161,10 +163,12 @@ thing:
 |---|---|---|---|
 | `pmc25_fulltext2` | pmc 25% | fulltext2 | default |
 | `wiki_zh_fulltext2` | Chinese Wikipedia, 200,000 docs | fulltext2 | gojieba |
+| `rag12k_fulltext2` | English RAG passages, 11,997, with 11,997 questions | fulltext2 | default |
 | `zh_rag_hybrid_ivfflat` | Chinese RAG chunks, 126,515, with 1024-D bge-m3 vectors | fulltext2 + ivfflat | gojieba |
 | `zh_rag_hybrid_hnsw` | Chinese RAG chunks, 126,515, with 1024-D bge-m3 vectors | fulltext2 + hnsw | gojieba |
+| `rag12k_hybrid_ivfflat`, `rag12k_hybrid_hnsw` | the same passages with bge-m3 vectors | fulltext2 + ivfflat (100 lists, `nprobe=20`) / hnsw | default |
 | `pmc100_fulltext2` (`--large`) | pmc 100% | fulltext2 | default |
-| `zh_rag_hybrid_ivfpq`, `zh_rag_hybrid_cagra` (`--gpu`) | Chinese RAG chunks with vectors | fulltext2 + ivfpq / cagra | gojieba |
+| `zh_rag_hybrid_ivfpq`, `zh_rag_hybrid_cagra`, `rag12k_hybrid_ivfpq`, `rag12k_hybrid_cagra` (`--gpu`) | Chinese RAG chunks / English RAG passages with vectors | fulltext2 + ivfpq / cagra | gojieba / default |
 
 Build the corpora once:
 
@@ -174,7 +178,10 @@ python fulltext/wiki_corpus.py --lang zh -n 200000 -o data/wiki_zh_2f --dump \
     zhwiki-latest-pages-articles-multistream1.xml-p1p187712.bz2 \
     zhwiki-latest-pages-articles-multistream2.xml-p187713p630160.bz2
 python fulltext/rag_corpus.py --download --src data/zh_rag_src -o data/zh_rag
+python fulltext/rag12k_corpus.py --download --src data/rag12k_src -o data/rag12k --embed
 ```
+
+`--embed` needs `pip install torch sentence-transformers` and downloads BAAI/bge-m3 (2.2 GB).
 
 Then run the suite on each build and compare:
 
@@ -185,11 +192,13 @@ python fulltext/acceptance.py run --config ftcfg/ft2.json --label head
 python fulltext/acceptance.py compare base head
 ```
 
-The two `zh_rag_hybrid_*` cases run [`hybrid/hybrid_bench.py`](../hybrid/hybrid_bench.py):
+Every hybrid dataset runs with fulltext2 plus each available vector index (ivfflat and
+hnsw; ivfpq and cagra with `--gpu`); `hybrid_bench.py --vindex` picks one. The hybrid cases run [`hybrid/hybrid_bench.py`](../hybrid/hybrid_bench.py):
 vector search alone, and vector search filtered by `MATCH(body) AGAINST(<term>)` in modes
 `auto` (what users get), `pre`, `iterative` and `post`, with a term from the query's own chunk that matches 5–20% or
 0.2–1% of the rows. Recall is against the exact top-k, computed with numpy over the rows
-the `MATCH` returns. A `fusion` kind runs hybrid retrieval in one SQL statement: the BM25
+the `MATCH` returns. On rag12k, whose queries are real questions, the vector and fusion
+kinds also report recall@10 and MRR of each question's relevant passage. A `fusion` kind runs hybrid retrieval in one SQL statement: the BM25
 top 50 (`MATCH ... IN BM25 MODE` on up to 3 terms of the query chunk) and the vector top
 50, fused by reciprocal rank (1 / (60 + rank)), top 10. Its exact answer fuses MO's BM25
 list with the exact numpy vector list the same way. A returned row outside the `MATCH` set is a wrong result and fails

@@ -78,10 +78,14 @@ def cmd_run(args, suite):
         if hybrid:
             cmd = [sys.executable, os.path.join(os.path.dirname(HERE), "hybrid", "hybrid_bench.py"), "all",
                    *common, "--vindex", c["vindex"]]
+            if c.get("lists"):
+                cmd += ["--lists", str(c["lists"])]
+            for option in c.get("rank_options", []):
+                cmd += ["--rank-option", option]
         else:
             cmd = [sys.executable, os.path.join(HERE, "ft_bench.py"), "all", *common,
                    "--index", c["index"], "--exact-check", str(suite["exact_check"])]
-        if c.get("parser"):
+        if "parser" in c:
             cmd += ["--parser", c["parser"]]
         if c.get("index_options"):
             cmd += ["--index-options", c["index_options"]]

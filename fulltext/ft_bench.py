@@ -16,6 +16,9 @@ Query kinds (--kinds):
             (fulltext2 only)
   nl        MATCH(body) AGAINST('<term>'), single-term queries only (a multi-term
             natural-language query is a phrase), ORDER BY score DESC LIMIT k
+  relevance MATCH(body) AGAINST('<question words>' IN BM25 MODE), ORDER BY score DESC LIMIT k,
+            for each question of <data>.qrels.json (rag12k_corpus.py); reports recall@k
+            and MRR of the question's relevant passage (default when the file exists)
   phrase    MATCH(body) AGAINST('"<sentence>"' IN BOOLEAN MODE) for each oracle
             sentence: every match is read (no top-k), so the article the sentence came
             from must be among them; for the first --exact-check sentences the match set
@@ -34,6 +37,7 @@ gen_fulltext_data.py).
 """
 import argparse
 import json
+import os
 import re
 import statistics
 import sys
@@ -43,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pymysql
 
-ALL_KINDS = ["boolean", "bm25", "nl", "phrase"]
+ALL_KINDS = ["boolean", "bm25", "nl", "phrase", "relevance"]
 
 
 def esc(s):
@@ -135,6 +139,8 @@ def cmd_index(args, sess):
 # ---------- bench ----------
 
 def kind_sql(kind, q, k):
+    if kind == "relevance":
+        kind = "bm25"
     if kind == "phrase":
         return f"SELECT id FROM t WHERE MATCH(body) AGAINST('\"{esc(q)}\"' IN BOOLEAN MODE)"
     mode = {"boolean": " IN BOOLEAN MODE", "bm25": " IN BM25 MODE", "nl": ""}[kind]
@@ -143,6 +149,8 @@ def kind_sql(kind, q, k):
 
 
 def workload(kind, args):
+    if kind == "relevance":
+        return [q["terms"] for q in json.load(open(args.data + ".qrels.json"))]
     if kind == "phrase":
         return [o["q"] for o in json.load(open(args.data + ".oracle.json"))]
     qs = json.load(open(args.data + ".queries.json"))
@@ -217,9 +225,16 @@ def cmd_bench(args, sess, meta):
             r["exact_check"] = exact_check(cur, oracle[:args.exact_check], res)
         else:
             r["empty"] = sum(1 for _, ids, _, e in res if not e and not ids)
+        if kind == "relevance":
+            qrels = json.load(open(args.data + ".qrels.json"))
+            for pq, q in zip(r["per_query"], qrels):
+                pq["relevant"] = q["ids"]
+            r["rel_recall"], r["mrr"] = relevance(r["per_query"])
         out["kinds"][kind] = r
         extra = (f" source_found={r['source_found']} exact_equal={r['exact_check']['equal']}/{r['exact_check']['checked']}"
                  if kind == "phrase" else f" empty={r['empty']}")
+        if kind == "relevance":
+            extra += f" recall@{args.k}(relevant)={r['rel_recall']} mrr={r['mrr']}"
         print(f"[{kind}] n={len(qs)} err={len(errors)} qps={r['qps']} p50={fmt(r['p50_ms'])} "
               f"p90={fmt(r['p90_ms'])}{extra}", flush=True)
         if errors:
@@ -227,6 +242,21 @@ def cmd_bench(args, sess, meta):
     with open(args.out, "w") as f:
         json.dump(out, f, indent=1)
     print(f"wrote {args.out}", flush=True)
+
+
+def relevance(per_query):
+    """Recall@k and MRR of each query's relevant documents (errors excluded)."""
+    hits, rr = [], []
+    for q in per_query:
+        if q["error"]:
+            continue
+        rel = set(q["relevant"])
+        ranks = [i for i, x in enumerate(q["ids"], 1) if x in rel]
+        hits.append(1.0 if ranks else 0.0)
+        rr.append(1.0 / ranks[0] if ranks else 0.0)
+    if not hits:
+        return None, None
+    return round(statistics.mean(hits), 4), round(statistics.mean(rr), 4)
 
 
 def source_found(per_query):
@@ -363,6 +393,8 @@ def compare_results(a, b, slower=0.10):
             r["quality"] = (f"top-k agreement {mean:.4f}, same ranking {ranked}/{len(ov)}"
                             if mean is not None else "no comparable queries")
             r["quality"] += f", empty {ka['empty']} -> {kb['empty']}"
+            if kind == "relevance":
+                r["quality"] += f", recall(relevant) {ka.get('rel_recall')} -> {kb.get('rel_recall')}, mrr {ka.get('mrr')} -> {kb.get('mrr')}"
             if mean is not None and mean < 0.999:
                 failures.append(f"{kind}: top-k agreement {mean:.4f}")
             if ranked < len(ov):
@@ -436,7 +468,10 @@ def main():
     if not args.config or not args.data:
         ap.error("--config and --data are required")
     if args.kinds is None:
-        args.kinds = ",".join(k for k in ALL_KINDS if args.index == "fulltext2" or k != "bm25")
+        has_qrels = bool(args.data) and os.path.exists(args.data + ".qrels.json")
+        args.kinds = ",".join(k for k in ALL_KINDS
+                              if (args.index == "fulltext2" or k not in ("bm25", "relevance"))
+                              and (k != "relevance" or has_qrels))
     bad = set(args.kinds.split(",")) - set(ALL_KINDS)
     if bad:
         ap.error(f"unknown kinds {sorted(bad)}")
