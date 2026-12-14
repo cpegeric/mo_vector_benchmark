@@ -9,6 +9,13 @@
 （中文 RAG 数据，`MATCH` 过滤的向量检索）是 [`hybrid/hybrid_bench.py`](hybrid/hybrid_bench.py)，
 由同一个验收套件运行。
 
+**修复某条具体查询的 PR，用查询用例（query case）验收**：[`cases/`](cases/README.md)。
+`python cases/case_bench.py new <issue>_<名称>` 生成用例模板，写入问题里的 SQL、数据和索引，
+在 base 与 head 两个构建上各跑一次 `run`，再 `compare`（召回、错误行、报错、QPS / 延迟），
+并把用例和两份结果目录一起提交、在 PR 里链接。全文、向量、混合检索都适用；示例是
+[`cases/34386_anli.json`](cases/34386_anli.json)（ANLI，[合成数据](anli/README.md)）。
+不要提交真实的客户或内部数据，用同结构、同取值分布的合成数据代替。
+
 | 文件 | 作用 |
 |---|---|
 | `run_wiki.py` | **主入口**：生成 CSV、建表、导入、建索引、生成 GT 文件、跑召回 / QPS（一个配置一次一个操作） |
@@ -20,6 +27,9 @@
 | `gen.py`、`gen_multi.sh` | fbin → CSV（单文件 / 多进程分片） |
 | `sql_config_simple.json` | 三种查询的 SQL 模板与距离阈值 |
 | `cfg/*.json` | 各算法、各规模的示例配置；`cfg/templates/` 为 `run_matrix.py` 的规模模板 |
+| `cases/case_bench.py` | 查询用例：`new` 生成模板，`run` 在当前构建上跑用例，`compare` 对比 base 与 head |
+| `anli/anli_synth.py` | 合成 ANLI 数据（#34386 的表结构与过滤分布），附 1000 行样本 |
+| `results/` | 验收套件与查询用例的结果，`<UTC 时间>-<MatrixOne commit>[-<用例>]/` |
 
 ---
 
