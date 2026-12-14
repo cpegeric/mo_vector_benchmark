@@ -9,7 +9,8 @@
 # The cluster dir holds etc/launch/*.toml (cache sizes, storage) and its own mo-data, so
 # each build or configuration gets its own data. stop and status act on the process that
 # listens on MO_PORT (default 6001) only. The server log goes to <cluster dir>/mo.log.
-# Its stdin is /dev/null so the server does not hold a pipe of the calling shell.
+# The server's stdin is /dev/null and its stdout/stderr go to mo.log, so it holds no pipe of
+# the calling shell (a caller may read this script's output through a pipe).
 set -u
 PORT=${MO_PORT:-6001}
 USER_=${MO_USER:-dump}
@@ -29,9 +30,11 @@ start() {
   local dir=$1 bin=$2
   [ -n "$(listener)" ] && { echo "port $PORT is in use; stop it first" >&2; return 1; }
   [ -f "$dir/etc/launch/launch.toml" ] || { echo "$dir/etc/launch/launch.toml not found" >&2; return 1; }
-  (cd "$dir" && TZ=UTC nohup "$bin" -launch ./etc/launch/launch.toml > "$dir/mo.log" 2>&1 < /dev/null &)
+  # exec: no shell stays behind as the server's parent holding this script's stdout
+  (cd "$dir" && TZ=UTC exec nohup "$bin" -launch ./etc/launch/launch.toml) > "$dir/mo.log" 2>&1 < /dev/null &
   for _ in $(seq 200); do
-    v=$(mysql -h127.0.0.1 -P$PORT -u$USER_ -p$PASS -N -e "select git_version()" 2>/dev/null) && { echo "ready: $v"; return 0; }
+    # each check gives up after 10 s: a server still bootstrapping can accept a connection and not answer
+    v=$(perl -e 'alarm shift; exec @ARGV' 10 mysql --connect-timeout=5 -h127.0.0.1 -P$PORT -u$USER_ -p$PASS -N -e "select git_version()" 2>/dev/null) && { echo "ready: $v"; return 0; }
     sleep 3
   done
   echo "not ready after 600 s; see $dir/mo.log" >&2
