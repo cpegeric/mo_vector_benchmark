@@ -1,0 +1,55 @@
+{
+  "data_root": "data",
+  "k": 10,
+  "concurrency": 8,
+  "warmup": 1,
+  "exact_check": 10,
+  "slower": 0.1,
+  "recall_tol": 0.02,
+  "cases": [
+    {
+      "name": "pmc25_fulltext2",
+      "data": "pmc25",
+      "index": "fulltext2"
+    },
+    {
+      "name": "wiki_zh_fulltext2",
+      "data": "wiki_zh_2f",
+      "index": "fulltext2",
+      "parser": "gojieba"
+    },
+    {
+      "name": "zh_rag_hybrid_ivfflat",
+      "type": "hybrid",
+      "data": "zh_rag",
+      "vindex": "ivfflat"
+    },
+    {
+      "name": "zh_rag_hybrid_hnsw",
+      "type": "hybrid",
+      "data": "zh_rag",
+      "vindex": "hnsw"
+    }
+  ],
+  "large_cases": [
+    {
+      "name": "pmc100_fulltext2",
+      "data": "pmc100",
+      "index": "fulltext2"
+    }
+  ],
+  "gpu_cases": [
+    {
+      "name": "zh_rag_hybrid_ivfpq",
+      "type": "hybrid",
+      "data": "zh_rag",
+      "vindex": "ivfpq"
+    },
+    {
+      "name": "zh_rag_hybrid_cagra",
+      "type": "hybrid",
+      "data": "zh_rag",
+      "vindex": "cagra"
+    }
+  ]
+}

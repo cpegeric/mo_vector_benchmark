@@ -1,98 +1,215 @@
-# Fulltext / fulltext2 / bm25 benchmark suite
+# Fulltext benchmarks
 
-Generalized tools to **generate a corpus**, **generate a query workload**, and **run
-benchmarks** for MatrixOne's fulltext-family retrieval indexes (`fulltext`,
-`fulltext2`, `bm25`). Run everything **from the repo root** so the shared `data/` and
-`cfg/` directories resolve.
+Tools to build a corpus and measure MatrixOne's `fulltext` and `fulltext2` indexes:
+speed (QPS, p50/p90) together with result quality. Run them from the repo root.
+
+| Tool | Purpose |
+|---|---|
+| `pmc_corpus.py` | Rally `pmc` corpus (PubMed Central articles), 25% or 100% |
+| `wiki_corpus.py` | Wikipedia corpus (en or zh) from a dump |
+| `rag_corpus.py` | Chinese RAG chunks with their bge-m3 vectors (also for the hybrid benchmark) |
+| `gen_fulltext_data.py` | synthetic Zipfian corpus with planted ground-truth sentences |
+| `acceptance.py` | the fixed acceptance suite: run it on two builds and compare |
+| `ft_bench.py` | load, index, benchmark, and compare one case |
+| `fulltext2_idxcron_test.py` | fulltext2 scheduled MERGE / REBUILD (idxcron) |
+| `fulltext2_cdc_ingest_bench.py` | fulltext2 CDC ingest into an empty index vs a base build |
+
+`corpus_common.py` holds the helpers the corpus builders share.
 
 ## Data contract
 
-Every corpus is three files under `data/<name>`:
+Every corpus is three files with one prefix, for example `data/pmc25`:
 
-| file | format | purpose |
-|------|--------|---------|
-| `<name>.csv` | `id,"body"` (LOAD DATA `FIELDS ',' ENCLOSED '"'`) | the documents |
-| `<name>.queries.json` | `[{"terms","nterms","kind"}]` | df-sampled `common`/`rare` OR workload |
-| `<name>.oracle.json` | `[{"q","ids"}]` | real sentences → the doc id they came from (ground truth) |
+| File | Format | Used for |
+|---|---|---|
+| `<name>.csv` | `id,"body"`, one document per line | `LOAD DATA` |
+| `<name>.queries.json` | `[{"terms","nterms","kind"}]` | term queries: `common` terms are sampled by document frequency, `rare` from the low-frequency tail; 1, 2, 4 and 8 terms |
+| `<name>.oracle.json` | `[{"q","ids"}]` | phrase queries: real sentences and the document each came from |
 
-Any generator that emits these three files is a drop-in `--data` for every benchmark.
+Any builder that writes these three files works with `ft_bench.py`.
 
-## 1. Generate data + queries
+## 1. Build a corpus
 
-### From real Wikipedia (en + zh baseline) — `wiki_corpus.py`
+### Rally pmc (acceptance dataset)
 
-Extracts real article plain-text from a `pages-articles(-multistream).xml.bz2` dump.
-The document **body is raw plain-text** — MatrixOne tokenizes it at index time — so no
-segmenter touches the corpus. Only the **query workload** is language-aware: English =
-whitespace/word tokens; Chinese = jieba words (matching the `gojieba` parser's units so
-sampled terms align with what the index stores).
+| Scale | Articles | CSV | fulltext2 index |
+|---|---|---|---|
+| 25% | the first 143,550 | about 5 GB | about 3 GB |
+| 100% | all 574,199 | about 22 GB | about 13 GB |
 
-Long articles are **chunked into `--chunk` (default 1024) token docs** — a token is a
-word for en, a character for zh — so docs are uniformly sized (like the synthetic
-corpus's `-t 1024`) instead of one 30KB article next to a 300-char stub. `--chunk 0`
-keeps one article per doc. jieba word length for zh queries spans 2–8 chars (idioms /
-named entities included).
+25% is the local default. Use 100% when the behavior under test shows only at
+that size.
 
 ```bash
-# a single dump file is enough. point at a local file (a dir/glob of parts also works):
-python fulltext/wiki_corpus.py \
-    --dump /path/enwiki-latest-pages-articles-multistream1.xml-p1p41242.bz2 \
+# stream the track file (only the kept lines are downloaded)
+python fulltext/pmc_corpus.py --download --percent 25 -o data/pmc25
+# or from a local copy (documents.json or documents.json.bz2)
+python fulltext/pmc_corpus.py --src /path/documents.json.bz2 --percent 100 -o data/pmc100
+```
+
+An article's id is its 1-based line number in the track file, so the same article has
+the same id at 25% and 100%.
+
+### Wikipedia
+
+```bash
+python fulltext/wiki_corpus.py --dump /path/enwiki-...-multistream1.xml-p1p41242.bz2 \
     --lang en -n 50000 -o data/wiki_en_50k
-
-python fulltext/wiki_corpus.py \
-    --dump /path/zhwiki-latest-pages-articles-multistream1.xml-p1p187712.bz2 \
-    --lang zh -n 50000 -o data/wiki_zh_50k
-
-# pass 2 files as the dataset (uncapped -n consumes them):
-python fulltext/wiki_corpus.py --dump /path/…-multistream1.xml-p*.bz2 /path/…-multistream2.xml-p*.bz2 \
-    --lang en -n 200000 -o data/wiki_en_2f
-
-# or let the tool fetch dumps: --download {en,zh} scrapes the hardcoded WIKI_BASE dir for the
-# CURRENT multistream parts (filenames change each dump); --download-files N picks how many.
-# zh_yue / simple are small single-file editions for a quick test.
-python fulltext/wiki_corpus.py --download en --download-files 2 --lang en -n 200000 -o data/wiki_en_2f
 python fulltext/wiki_corpus.py --download zh_yue --lang zh -n 20000 -o data/wiki_zhyue_20k
 ```
 
-Requires `pip install wikitextparser` (both langs) and `pip install jieba` (zh queries).
+It needs `pip install wikitextparser`, plus `jieba` for `--lang zh`. Chinese
+corpora need `--parser gojieba` in `ft_bench.py`.
 
-### Synthetic Zipfian corpus — `gen_fulltext_data.py`
-
-Controllable size/tokens with a real Zipf df skew (jieba dict + Shakespeare vocab) and
-planted 红楼梦 ground-truth sentences. Good for scaling tests where you want an exact row
-count and token length.
+### Synthetic
 
 ```bash
 python fulltext/gen_fulltext_data.py -n 1000000 -t 1024 -o data/ft1m
 ```
 
-## 2. Run benchmarks
+This builds documents of a set token count, with a Zipfian vocabulary and planted
+红楼梦 sentences as ground truth. It reads its dictionaries from a MatrixOne checkout.
 
-All take `--config ftcfg/ft2.json` (`{host,port,user,password}`) and `--data data/<name>`.
+## 2. Benchmark with ft_bench.py
 
-| script | what it measures |
-|--------|------------------|
-| `fulltext_vs_fulltext2_bench.py` | classic vs fulltext2: build (time-until-searchable) + NL `MATCH` latency |
-| `fulltext2_topk_bench.py` | Block-Max WAND top-k: boolean-OR + `ORDER BY score LIMIT k` at k=10/100/1000 |
-| `retrieval_topk_3way.py` | 3-way ranked top-k: `fulltext` / `fulltext2` / `bm25`, each in its native query form (`MATCH … IN BOOLEAN MODE` vs `bm25(col) AGAINST(…)`); needs `experimental_bm25_index` |
-| `phrase_precision.py` | **fulltext2 vs bm25 divergence** — CJK phrase precision. A Chinese query gojieba-tokenizes into several tokens; fulltext2 matches them as an EXACT positional phrase, bm25 as BAG-OF-WORDS. Measures P@1/MRR of the true source doc + candidate-set size across CJK window lengths. The gap opens at ≥4 chars (≥2 tokens); on ranked-OR the two are identical, so this is *the* test that separates them. `--data /Volumes/CORSAIR/work/mo/data/fulltext/wiki/zh/wiki_zh_2f` |
-| `nl_singleword_bench.py` | single-word NL latency |
-| `fulltext2_cdc_ingest_bench.py` | async CDC ingest throughput / catch-up |
-| `fulltext2_idxcron_test.py` | idxcron MERGE/REBUILD maintenance |
-| `bm25_*` | the standalone bm25 retrieval index (cold build, seg-count, idxcron) |
+`ftcfg/ft2.json` holds `{host, port, user, password}`.
 
 ```bash
-python fulltext/fulltext_vs_fulltext2_bench.py --config ftcfg/ft2.json --data data/wiki_en_50k
-python fulltext/fulltext2_topk_bench.py        --config ftcfg/ft2.json --data data/wiki_en_50k
+python fulltext/ft_bench.py --config ftcfg/ft2.json --data data/pmc25 --index fulltext2 \
+    --out runs/pmc25_base.json all
 ```
 
-## End-to-end example
+| Command | What it does |
+|---|---|
+| `load` | drops and creates the database (`ftbench_<index>` unless `--db`), creates `t(id BIGINT PRIMARY KEY, body LONGTEXT)`, loads `<data>.csv` |
+| `index` | creates the index and waits until a probe query returns the same count three times; reports the CREATE and time-to-searchable |
+| `bench` | runs the query kinds and writes `--out` |
+| `all` | `load`, `index`, a checkpoint and `--settle` seconds (30), then `bench` |
+| `compare base.json head.json` | compares two bench files |
+
+Query kinds (`--kinds`; the default is all kinds the index supports):
+
+| Kind | SQL | Workload |
+|---|---|---|
+| `boolean` | `MATCH(body) AGAINST('<terms>' IN BOOLEAN MODE)`, `ORDER BY score DESC LIMIT k` | every term query |
+| `bm25` | `MATCH(body) AGAINST('<terms>' IN BM25 MODE)`, `ORDER BY score DESC LIMIT k`; fulltext2 only | every term query |
+| `nl` | `MATCH(body) AGAINST('<term>')`, `ORDER BY score DESC LIMIT k` | single-term queries (a multi-term natural-language query is a phrase) |
+| `phrase` | `MATCH(body) AGAINST('"<sentence>"' IN BOOLEAN MODE)`, every match | every oracle sentence |
+
+For each kind, `bench` runs `--warmup` untimed passes and then one timed pass over
+`--concurrency` connections. It reports:
+
+- QPS, p50 and p90 latency;
+- errors, and how many queries returned nothing;
+- for `phrase`:
+  - **source found**: the share of sentences whose match set holds the document the
+    sentence came from;
+  - **exact equal**: for the first `--exact-check` sentences, whether the phrase match
+    set equals an exact scan without the index: `body ILIKE '%sentence%'`, then a
+    whole-word check (ILIKE also matches inside a longer word, such as "manuscripts"
+    for "manuscript"). Each is a full scan.
+
+The result file keeps the ids and scores of every query, so `compare` can measure
+quality:
 
 ```bash
-# 1. corpus + queries from one local wiki dump
-python fulltext/wiki_corpus.py --dump ~/wiki/zhwiki-...-multistream1.xml-p1p187712.bz2 \
-    --lang zh -n 50000 -o data/wiki_zh_50k
-# 2. benchmark both engines on it
-python fulltext/fulltext_vs_fulltext2_bench.py --config ftcfg/ft2.json --data data/wiki_zh_50k
-python fulltext/fulltext2_topk_bench.py        --config ftcfg/ft2.json --data data/wiki_zh_50k
+python fulltext/ft_bench.py compare runs/pmc25_base.json runs/pmc25_head.json
+```
+
+- **top-k agreement**: the share of the base top-k that head returns. A head result
+  outside the base top-k still agrees when its score ties the base's k-th score, since
+  tied results have no order.
+- **same ranking**: the queries where head has the base's score at every rank. Tied
+  results may swap ids; a reordering of results with different scores, or a changed
+  score, does not match. fulltext scoring is deterministic, so this is expected to hold
+  for every query unless the change alters scoring on purpose.
+- **phrase**: source found, identical match sets, and exact equality, for base and head.
+- QPS and p50/p90 side by side; a warning when `k`, concurrency, settings, data or row
+  count differ.
+
+It ends with a verdict and exits 1 when quality fails:
+
+- **quality FAIL**: more errors or empty results; top-k agreement below 0.999; a
+  changed ranking; a changed phrase match set; fewer source-found or exact-equal
+  sentences. fulltext scoring is deterministic, so a change in any of these is a
+  regression unless the change alters scoring on purpose.
+- **speed SLOWER**: QPS lower by more than 15%, or p50 higher by more than `--slower`
+  (10%) and by at least 1 ms. p90 is reported but not judged. Two runs of the same build
+  varied up to 13% in QPS, 0.4 ms in p50 and 1.6 ms in p90.
+
+Other options:
+
+| Option | Meaning |
+|---|---|
+| `--parser` | `WITH PARSER` value (`ngram`, `gojieba`, `json`); default none |
+| `--index-options` | extra CREATE INDEX text, for example `position_free = true` (fulltext2 with gojieba; answers the `bm25` kind only) |
+| `--set name=value` | session variable for every connection, repeatable (for example `--set fulltext2_threads_search=8`) |
+| `-k` | top-k (default 10) |
+
+## 3. Acceptance suite
+
+The suite covers fulltext2 only; classic `fulltext` is legacy and not part of
+acceptance (`ft_bench.py --index fulltext` still measures it on demand).
+
+`acceptance.py` runs a fixed set of cases from `ftcfg/acceptance.json` with fixed `k`
+(10), concurrency (8), warm-up and exact-check count, so every run measures the same
+thing:
+
+| Case | Corpus | Index | Parser |
+|---|---|---|---|
+| `pmc25_fulltext2` | pmc 25% | fulltext2 | default |
+| `wiki_zh_fulltext2` | Chinese Wikipedia, 200,000 docs | fulltext2 | gojieba |
+| `zh_rag_hybrid_ivfflat` | Chinese RAG chunks, 126,515, with 1024-D bge-m3 vectors | fulltext2 + ivfflat | gojieba |
+| `zh_rag_hybrid_hnsw` | Chinese RAG chunks, 126,515, with 1024-D bge-m3 vectors | fulltext2 + hnsw | gojieba |
+| `pmc100_fulltext2` (`--large`) | pmc 100% | fulltext2 | default |
+| `zh_rag_hybrid_ivfpq`, `zh_rag_hybrid_cagra` (`--gpu`) | Chinese RAG chunks with vectors | fulltext2 + ivfpq / cagra | gojieba |
+
+Build the corpora once:
+
+```bash
+python fulltext/pmc_corpus.py --download --percent 25 -o data/pmc25
+python fulltext/wiki_corpus.py --lang zh -n 200000 -o data/wiki_zh_2f --dump \
+    zhwiki-latest-pages-articles-multistream1.xml-p1p187712.bz2 \
+    zhwiki-latest-pages-articles-multistream2.xml-p187713p630160.bz2
+python fulltext/rag_corpus.py --download --src data/zh_rag_src -o data/zh_rag
+```
+
+Then run the suite on each build and compare:
+
+```bash
+python fulltext/acceptance.py run --config ftcfg/ft2.json --label base
+# switch the MatrixOne binary and restart
+python fulltext/acceptance.py run --config ftcfg/ft2.json --label head
+python fulltext/acceptance.py compare base head
+```
+
+The two `zh_rag_hybrid_*` cases run [`hybrid/hybrid_bench.py`](../hybrid/hybrid_bench.py):
+vector search alone, and vector search filtered by `MATCH(body) AGAINST(<term>)` in modes
+`auto` (what users get), `pre`, `iterative` and `post`, with a term from the query's own chunk that matches 5–20% or
+0.2–1% of the rows. Recall is against the exact top-k, computed with numpy over the rows
+the `MATCH` returns. A returned row outside the `MATCH` set is a wrong result and fails
+the case; so do more short pages, more errors, or recall lower than the base by more than
+`recall_tol` (0.02).
+
+Each case loads its corpus into its own database, builds the index, runs every query
+kind the index supports, and drops the database (`--keep` keeps it). Results and logs
+go to `runs/fulltext/<label>/`. `--cases` runs a subset; `--large` adds pmc 100%, for
+changes whose behavior shows only at that size; `--gpu` adds the ivfpq and cagra hybrid
+cases, which need a GPU build of MatrixOne and are required when a change reaches a GPU
+path. `compare` prints every case's table and
+verdict and exits 1 when any case fails on quality.
+
+Run both builds on the same machine with the same `.toml` cache sizes. Size the CN
+caches to the claim: `memory-capacity`, `disk-capacity` and `index-file-disk-capacity`
+(see the [vector README](../README.md)). The pmc 25% index fits the 8 GB default
+index-file cache; 100% needs about 14 GB. Check free disk first: each case holds its
+table and index until it finishes.
+
+## 4. fulltext2 maintenance tests
+
+```bash
+# scheduled MERGE / REBUILD; needs a fresh cluster started with MO_IDXCRON_TICK_SEC=30
+python fulltext/fulltext2_idxcron_test.py --config ftcfg/ft2.json --data data/ft50k --log /path/mo-service.log
+# CDC ingest into an empty index vs a base build
+python fulltext/fulltext2_cdc_ingest_bench.py --config ftcfg/ft2.json --data data/ft50k
 ```

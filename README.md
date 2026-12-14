@@ -5,7 +5,9 @@
 覆盖 ivfflat、hnsw（CPU）与 ivfpq、cagra（GPU），以及无过滤、`file_id` 过滤、过滤 + 距离阈值
 三种查询和全部过滤检索模式（`BY RANK WITH OPTION 'mode=...'`）。
 
-全文检索基准在 [`fulltext/`](fulltext/README.md)，与本文档无关。
+全文检索（fulltext2）基准与验收套件在 [`fulltext/`](fulltext/README.md)；全文 + 向量的混合检索基准
+（中文 RAG 数据，`MATCH` 过滤的向量检索）是 [`hybrid/hybrid_bench.py`](hybrid/hybrid_bench.py)，
+由同一个验收套件运行。
 
 | 文件 | 作用 |
 |---|---|
@@ -152,7 +154,7 @@ ln -s /path/to/wiki_all_1M  wiki_all_1M      # 仓库根目录下；wiki_all_* �
 | `cfg/ivfflat_1M.json` | ivfflat, 1000 lists, `probe_limit` 32 | CPU；1M 上 recall@10 ≈ 0.96 |
 | `cfg/ivfflat_1M_include.json` | 同上 + `INCLUDE (file_id)` | 与上一个共用同一张表；`iterative_filter` 用这个 |
 | `cfg/hnsw.json` | hnsw, m=100, ef_construction=400, ef_search=200 | CPU；1M |
-| `cfg/ivfflat_10M.json` / `ivfflat_88M.json` | ivfflat | 10M 含 S3 导入与 ann_s3 示例 |
+| `cfg/ivfflat_10M.json` / `ivfflat_88M.json` | ivfflat | 10M 含 S3 导入与 ann_s3 示例；10M 配置的基列一律为 `bf16`（`base_type`） |
 | `cfg/ivfpq_{1M,10M,10M_sharded,88M}.json` | ivfpq + `INCLUDE (file_id)` | GPU |
 | `cfg/cagra_{1M,10M,10M_sharded,88M}.json` | cagra + `INCLUDE (file_id)` | GPU |
 | `cfg/wiki_smoke_{f32,f16,bf16,int8}.json` | ivfflat, 16 lists | 各基列类型的冒烟配置（无 `base_fbin`，用 `--csv` 导入对应基列类型的 CSV） |
@@ -288,6 +290,7 @@ python run_wiki.py create_index --config cfg/hnsw.json            # 同一张表
 ==== Summary ====
 queries        = 1000
 failed queries = 0
+rows failing the filter = 0 in 0 queries (must be 0)
 concurrency    = 8
 avg recall@10 = 0.8702 (denom=min(k, |GT|); exact filtered GT, mode=force)
 QPS            = 85.11
@@ -296,6 +299,11 @@ latency stats:  avg / min / max / p50 / p95 / p99   （最近秩百分位）
 
 - QPS = 查询条数 / 计时阶段墙钟时间，只含实际检索 SQL（不含 GT 查询与预热）。
 - 出错的查询计入 `failed queries`，不计入召回和延迟；有失败时进程退出码为 2，评测未完成为 1。
+- 过滤查询（`l2_filter` / `l2_filter_threshold`）逐行检查返回结果是否满足过滤条件（`file_id` 相等；
+  阈值模式下还要求 `dist <= max_distance`）。不满足的行是错误结果，与召回率无关：计入
+  `rows failing the filter`，必须为 0，否则进程退出码为 3。
+- 向量检索是近似的，同一索引两次运行的 Top-K 可以不同；比较两个版本时看各自相对 GT 的召回率，
+  不要求结果 id 一致。
 
 ---
 

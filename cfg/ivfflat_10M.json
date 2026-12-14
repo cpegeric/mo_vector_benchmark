@@ -15,6 +15,7 @@
     "kmeans_max_iteration": 20
   },
   "dimension": 768,
+  "base_type": "bf16",
   "env": {
     "probe_limit": 5
   },

@@ -28,14 +28,12 @@ of multistream parts), or use --download to fetch one:
   # or fetch a single dump file (en/zh multistream1, or smaller zh_yue / simple):
   python wiki_corpus.py --download zh_yue --lang zh -n 20000 -o data/wiki_zhyue_20k
 
-Then run the existing benchmarks unchanged:
-  python fulltext_vs_fulltext2_bench.py --config cfg/ft2.json --data data/wiki_en_50k
-  python fulltext2_topk_bench.py        --config cfg/ft2.json --data data/wiki_en_50k
+Then benchmark it:
+  python fulltext/ft_bench.py --config ftcfg/ft2.json --data data/wiki_en_50k all
 """
 import argparse
 import bz2
 import glob
-import json
 import os
 import random
 import re
@@ -46,6 +44,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 import wikitextparser as wtp
+
+from corpus_common import build_queries, csv_body, csv_line, sentences_of, terms_of, write_contract
 
 # Wikimedia "latest" dump directories (hardcoded). en/zh are split into many
 # multistream parts and the page-range suffix (e.g. -p1p41242) changes every dump, so
@@ -60,12 +60,7 @@ SMALL_DUMPS = {
     "simple": "https://dumps.wikimedia.org/simplewiki/latest/simplewiki-latest-pages-articles-multistream.xml.bz2",
 }
 
-EN_TOK = re.compile(r"[a-z0-9]+")
-ZH_WORD = re.compile(r"[一-鿿]{2,8}$")          # 2-8 char pure-CJK word (idioms/entities incl. 4-8 char)
 HAS_CJK = re.compile(r"[一-鿿]")
-WS = re.compile(r"\s+")
-SENT_EN = re.compile(r"(?<=[.!?])\s+")
-SENT_ZH = re.compile(r"[。！？\n]")
 REDIRECT = re.compile(r"^\s*#\s*(redirect|重定向)", re.IGNORECASE)
 
 
@@ -188,13 +183,6 @@ def to_text(wikitext):
         return ""
 
 
-def csv_body(text):
-    # LOAD DATA is FIELDS ',' ENCLOSED '"' LINES '\n': drop embedded quotes, collapse
-    # all whitespace (incl. newlines) to single spaces so one doc = one line. Commas
-    # are safe inside the '"' enclosure.
-    return WS.sub(" ", text.replace('"', " ")).strip()
-
-
 def chunk_text(body, lang, size):
     """Split an article body into <=size-token DOCS (a token is a word for en, a
     character for zh — CJK has no word spaces). size<=0 keeps the whole article as one
@@ -210,46 +198,6 @@ def chunk_text(body, lang, size):
         words = body.split(" ")
         for i in range(0, len(words), size):
             yield " ".join(words[i:i + size])
-
-
-def terms_of(text, lang, jieba_mod):
-    if lang == "zh":
-        return [w for w in jieba_mod.cut(text) if ZH_WORD.match(w)]
-    return [t for t in EN_TOK.findall(text.lower()) if len(t) >= 3]
-
-
-def sentences_of(body, lang):
-    parts = SENT_ZH.split(body) if lang == "zh" else SENT_EN.split(body)
-    lo, hi = (10, 40) if lang == "zh" else (24, 90)
-    out = []
-    for s in parts:
-        s = s.strip()
-        if lo <= len(s) <= hi and '"' not in s and "," not in s:
-            out.append(s)
-    return out
-
-
-def build_queries(dfs, ndocs, nterms_list, per, rng):
-    """df-sampled OR workload: 'common' (freq-weighted, non-stopword) + 'rare' (low-df tail)."""
-    items = [(t, df) for t, df in dfs.items() if df >= 2]
-    common = [(t, df) for t, df in items if 5 <= df <= 0.30 * ndocs]
-    common.sort(key=lambda x: -x[1])
-    common = common[:5000]
-    rare = [t for t, df in items if 2 <= df <= max(3, ndocs // 2000)]
-    if not common:
-        common = [(t, df) for t, df in items]
-    cwords = [t for t, _ in common]
-    cweights = [df for _, df in common]
-    queries = []
-    for k in nterms_list:
-        for _ in range(per):
-            if cwords:
-                pick = rng.choices(cwords, weights=cweights, k=min(k, len(cwords)))
-                queries.append({"terms": " ".join(dict.fromkeys(pick)), "nterms": k, "kind": "common"})
-            if rare:
-                pick = rng.sample(rare, k=min(k, len(rare)))
-                queries.append({"terms": " ".join(pick), "nterms": k, "kind": "rare"})
-    return queries
 
 
 def main():
@@ -306,7 +254,7 @@ def main():
                     continue                                   # drop a tiny trailing fragment
                 kept += 1
                 doc_id = kept
-                out.write(f'{doc_id},"{chunk}"\n')
+                out.write(csv_line(doc_id, chunk))
 
                 for t in set(terms_of(chunk, args.lang, jieba_mod)):   # df: unique per doc(=chunk)
                     dfs[t] = dfs.get(t, 0) + 1
@@ -330,10 +278,7 @@ def main():
     rng.shuffle(needle_pool)
     oracle = [{"q": s, "ids": [i]} for s, i in needle_pool[:args.needles]]
 
-    with open(q_path, "w", encoding="utf-8") as f:
-        json.dump(queries, f, ensure_ascii=False, indent=2)
-    with open(o_path, "w", encoding="utf-8") as f:
-        json.dump(oracle, f, ensure_ascii=False, indent=2)
+    write_contract(args.out, queries, oracle)
 
     sz = os.path.getsize(csv_path)
     print(f"\nwrote {kept} docs -> {csv_path} ({sz/1e6:.1f} MB) from {seen_pages} scanned pages", file=sys.stderr)

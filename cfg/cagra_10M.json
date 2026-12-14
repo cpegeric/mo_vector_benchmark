@@ -20,6 +20,7 @@
     "max_index_capacity": 0
   },
   "dimension": 768,
+  "base_type": "bf16",
   "env": {
     "experimental_cagra_index": 1,
     "cagra_batch_window": 0,

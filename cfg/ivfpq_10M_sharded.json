@@ -21,6 +21,7 @@
     "kmeans_train_percent": 20
   },
   "dimension": 768,
+  "base_type": "bf16",
   "env": {
     "experimental_ivfpq_index": 1,
     "probe_limit": 128,

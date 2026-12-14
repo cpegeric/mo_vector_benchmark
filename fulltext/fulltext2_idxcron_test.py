@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-fulltext2 idxcron auto-compaction test (adapted from bm25_idxcron_test.py).
+fulltext2 idxcron auto-compaction test.
 
 Validates the scheduled (idxcron) reindex path for the fulltext2 positional index:
 

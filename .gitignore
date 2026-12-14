@@ -22,3 +22,6 @@ memtrace*.log
 # exact ground truth cache (eval_vector_search_from_table.py)
 .gt_cache/
 bench_rerank*.json
+
+# fulltext acceptance results
+/runs/

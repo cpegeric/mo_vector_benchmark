@@ -149,6 +149,33 @@ def note_query_failure(e: Exception) -> None:
     elif n == 6:
         print("query failed: ... (further failures counted only)")
 
+# 过滤检索（l2_filter / l2_filter_threshold）返回了不满足过滤条件的行：结果错误，与召回率无关
+INELIGIBLE_ROWS = 0
+INELIGIBLE_QUERIES = 0
+_INELIGIBLE_LOCK = Lock()
+
+
+def note_ineligible_rows(rows, mode: int, filter_val: Any) -> None:
+    """Count returned rows that fail the query's filter: file_id = filter_val, and for
+    l2_filter_threshold also dist <= max_distance."""
+    global INELIGIBLE_ROWS, INELIGIBLE_QUERIES
+    if mode not in (2, 3) or filter_val is None:
+        return
+    bad = 0
+    for r in rows:
+        if str(r[0]) != str(filter_val):
+            bad += 1
+        elif mode == 3 and len(r) >= 3 and r[2] is not None and float(r[2]) > S3_L2_DISTANCE_MAX * (1 + 1e-6):
+            bad += 1
+    if bad:
+        with _INELIGIBLE_LOCK:
+            INELIGIBLE_ROWS += bad
+            INELIGIBLE_QUERIES += 1
+            n = INELIGIBLE_QUERIES
+        if n <= 5:
+            print(f"ERROR: {bad} returned row(s) fail the filter {FILTER_COL}={filter_val!r}")
+
+
 # evaluate 正常跑完（打印了 Summary）时置 True；否则进程以非 0 退出
 EVAL_COMPLETED = False
 
@@ -1171,6 +1198,7 @@ def get_index_result_ids(
     with conn.cursor() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
+    note_ineligible_rows(rows, mode, filter_val)
     return [row_to_eval_id(r) for r in rows]
 
 
@@ -1416,6 +1444,7 @@ def evaluate_by_duration(
     print(f"actual time    = {actual_duration:.2f} s")
     print(f"queries        = {query_count}")
     print(f"failed queries = {FAILED_QUERIES}")
+    print(f"rows failing the filter = {INELIGIBLE_ROWS} in {INELIGIBLE_QUERIES} queries (must be 0)")
     print(f"concurrency    = {concurrency}")
     if gt_ids is not None:
         avg_recall = sum(recalls) / len(recalls) if recalls else 0.0
@@ -2163,6 +2192,7 @@ def evaluate(
     print("==== Summary ====")
     print(f"queries        = {len(query_vecs)}")
     print(f"failed queries = {FAILED_QUERIES}")
+    print(f"rows failing the filter = {INELIGIBLE_ROWS} in {INELIGIBLE_QUERIES} queries (must be 0)")
     print(f"concurrency    = {concurrency}")
     if used_precomputed_filtered_gt:
         avg_eligible = (
@@ -2529,3 +2559,6 @@ if __name__ == "__main__":
     if FAILED_QUERIES:
         print(f"ERROR: {FAILED_QUERIES} 条查询失败。")
         raise SystemExit(2)
+    if INELIGIBLE_ROWS:
+        print(f"ERROR: {INELIGIBLE_ROWS} returned rows fail the filter (wrong results).")
+        raise SystemExit(3)
