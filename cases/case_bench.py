@@ -7,7 +7,7 @@ same thing (database, table, index, env, dataset).
 
   python cases/case_bench.py new 12345_my_query        # starter file: cases/local/12345_my_query.json
   python cases/case_bench.py run cases/34386_anli.json --config ftcfg/ft2.json --note "PR 123 base"
-  # switch the MatrixOne build and restart (scripts/cluster.sh), run again, then
+  # switch the MatrixOne build and restart it, run again, then
   python cases/case_bench.py compare <base folder> <head folder>
   python cases/case_bench.py report <folder>           # one run: variants side by side
 

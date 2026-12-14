@@ -40,9 +40,7 @@ results are judged:
 | `eligible_sql` | every returned row satisfies the query's filter |
 | always | no new errors or empty results; median QPS and p50 against the base at each concurrency |
 
-`report <folder>` prints one run's variants side by side. `scripts/cluster.sh` starts,
-stops and restarts a build on its own cluster folder (`etc/launch/*.toml` with the cache
-sizes, its own `mo-data`), so switching between the base and the head build is one command.
+`report <folder>` prints one run's variants side by side.
 
 ## Write a case
 
