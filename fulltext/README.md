@@ -187,7 +187,10 @@ The two `zh_rag_hybrid_*` cases run [`hybrid/hybrid_bench.py`](../hybrid/hybrid_
 vector search alone, and vector search filtered by `MATCH(body) AGAINST(<term>)` in modes
 `auto` (what users get), `pre`, `iterative` and `post`, with a term from the query's own chunk that matches 5–20% or
 0.2–1% of the rows. Recall is against the exact top-k, computed with numpy over the rows
-the `MATCH` returns. A returned row outside the `MATCH` set is a wrong result and fails
+the `MATCH` returns. A `fusion` kind runs hybrid retrieval in one SQL statement: the BM25
+top 50 (`MATCH ... IN BM25 MODE` on up to 3 terms of the query chunk) and the vector top
+50, fused by reciprocal rank (1 / (60 + rank)), top 10. Its exact answer fuses MO's BM25
+list with the exact numpy vector list the same way. A returned row outside the `MATCH` set is a wrong result and fails
 the case; so do more short pages, more errors, or recall lower than the base by more than
 `recall_tol` (0.02).
 

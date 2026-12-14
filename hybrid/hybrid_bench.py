@@ -19,6 +19,10 @@ Query kinds (--kinds):
   ft_wide    the same, WHERE MATCH(body) AGAINST('<term>' IN BOOLEAN MODE), with a term
              from the query's own chunk matching --wide-band of the corpus (default 5-20%)
   ft_narrow  the same with a term matching --narrow-band (default 0.2-1%)
+  fusion     hybrid retrieval: the BM25 top --fusion-depth (MATCH ... IN BM25 MODE on up
+             to 3 terms of the query chunk) and the vector top --fusion-depth, fused by
+             reciprocal rank (1 / (60 + rank)), top k, in one SQL statement. The exact
+             answer fuses MO's BM25 list with the exact numpy vector list.
   each ft_* kind runs once per --modes value (BY RANK WITH OPTION 'mode=...'): auto, the
   default users get, then pre, iterative and post. iterative_filter is left out (MATCH is
   not an INCLUDE column) and so is force (the exact answer is computed with numpy).
@@ -122,10 +126,26 @@ def pick_term(terms, lo, hi):
     return None
 
 
+def fusion_terms(terms, lo, hi, n=3):
+    """Up to n terms of the query chunk inside [lo, hi] rows, rarest first."""
+    inside = sorted((t for t in terms if lo <= t["df"] <= hi), key=lambda t: t["df"])
+    return " ".join(t["term"] for t in inside[:n]) or None
+
+
 def build_workload(args, cur, kind, hq, ids, rows):
-    """[(sql, query_index, match_set or None)] for one kind."""
+    """[(term or query text, query_index, match_set or None)] for one kind."""
     if kind == "vec":
         return [(None, i, None) for i in range(len(hq))]
+    if kind == "fusion":
+        lo, hi = args.fusion_band
+        out = []
+        for i, q in enumerate(hq):
+            text = fusion_terms(q["terms"], lo * rows, hi * rows)
+            if text:
+                out.append((text, i, None))
+            if len(out) >= args.queries:
+                break
+        return out
     lo, hi = args.wide_band if kind == "ft_wide" else args.narrow_band
     out = []
     for i, q in enumerate(hq):
@@ -137,6 +157,38 @@ def build_workload(args, cur, kind, hq, ids, rows):
         if len(out) >= args.queries:
             break
     return out
+
+
+def fusion_sql(text, qv, k, depth, rrf_k):
+    """BM25 top `depth` and vector top `depth`, fused by reciprocal rank (1 / (rrf_k + rank)),
+    top k. Ties rank by id so the SQL and the exact answer agree."""
+    m = f"MATCH(body) AGAINST('{esc(text)}' IN BM25 MODE)"
+    v = vec_literal(qv)
+    return (
+        f"SELECT id, SUM(rrf) AS s FROM ("
+        f"SELECT id, 1.0 / ({rrf_k} + ROW_NUMBER() OVER (ORDER BY score DESC, id)) AS rrf FROM ("
+        f"SELECT id, {m} AS score FROM t WHERE {m} ORDER BY score DESC LIMIT {depth}) f "
+        f"UNION ALL "
+        f"SELECT id, 1.0 / ({rrf_k} + ROW_NUMBER() OVER (ORDER BY d, id)) AS rrf FROM ("
+        f"SELECT id, l2_distance(emb, '{v}') AS d FROM t ORDER BY d LIMIT {depth}) g"
+        f") x GROUP BY id ORDER BY s DESC, id LIMIT {k}")
+
+
+def fusion_gt(cur, base, ids, text, qv, k, depth, rrf_k):
+    """The exact fused top k: MO's BM25 list (fulltext2 scoring is deterministic) and the
+    exact vector top `depth` from numpy, fused the same way as fusion_sql."""
+    m = f"MATCH(body) AGAINST('{esc(text)}' IN BM25 MODE)"
+    cur.execute(f"SELECT id, {m} AS score FROM t WHERE {m} ORDER BY score DESC LIMIT {depth}")
+    bm = sorted(((float(sc), int(i)) for i, sc in cur.fetchall()), key=lambda x: (-x[0], x[1]))
+    d = ((base - qv) ** 2).sum(axis=1)
+    top = np.argpartition(d, depth)[:depth]
+    vec = sorted(((float(d[j]), int(ids[j])) for j in top), key=lambda x: (x[0], x[1]))
+    score = {}
+    for rank, (_, i) in enumerate(bm, 1):
+        score[i] = score.get(i, 0.0) + 1.0 / (rrf_k + rank)
+    for rank, (_, i) in enumerate(vec, 1):
+        score[i] = score.get(i, 0.0) + 1.0 / (rrf_k + rank)
+    return [i for i, _ in sorted(score.items(), key=lambda x: (-x[1], x[0]))[:k]]
 
 
 def exact_topk(base, ids, qv, k, allowed=None):
@@ -199,14 +251,21 @@ def cmd_bench(args, cfg, meta):
     opts = ",".join(f"'{o}'" for o in args.rank_option)
     for kind in args.kinds.split(","):
         work = build_workload(args, cur, kind, hq, ids, rows)
-        gts = [exact_topk(base, ids, qvecs[i], args.k, allowed) for _, i, allowed in work]
-        modes = [None] if kind == "vec" else args.modes.split(",")
+        if kind == "fusion":
+            gts = [fusion_gt(cur, base, ids, text, qvecs[i], args.k, args.fusion_depth, args.rrf_k)
+                   for text, i, _ in work]
+        else:
+            gts = [exact_topk(base, ids, qvecs[i], args.k, allowed) for _, i, allowed in work]
+        modes = [None] if kind in ("vec", "fusion") else args.modes.split(",")
         for mode in modes:
             name = kind if mode is None else f"{kind}_{mode}"
             option = ",".join(x for x in ([f"'mode={mode}'"] if mode else []) + ([opts] if opts else []))
             suffix = f" BY RANK WITH OPTION {option}" if option else ""
             sqls = []
             for term, i, _ in work:
+                if kind == "fusion":
+                    sqls.append(fusion_sql(term, qvecs[i], args.k, args.fusion_depth, args.rrf_k))
+                    continue
                 where = f" WHERE MATCH(body) AGAINST('{esc(term)}' IN BOOLEAN MODE)" if term else ""
                 sqls.append(f"SELECT id FROM t{where} ORDER BY l2_distance(emb, '{vec_literal(qvecs[i])}') "
                             f"LIMIT {args.k}{suffix}")
@@ -218,7 +277,8 @@ def cmd_bench(args, cfg, meta):
                 bad = sum(1 for x in got if allowed is not None and x not in allowed)
                 if not err:
                     inelig += bad
-                    want = min(args.k, len(allowed) if allowed is not None else args.k)
+                    want = min(args.k, len(allowed) if allowed is not None else
+                               len(gt) if kind == "fusion" else args.k)
                     short += int(len(got) < want)
                     if gt:
                         recalls.append(len(set(got) & set(gt)) / len(gt))
@@ -230,14 +290,14 @@ def cmd_bench(args, cfg, meta):
                  "p50_ms": pct(lat, 50), "p90_ms": pct(lat, 90),
                  "recall": round(statistics.mean(recalls), 4) if recalls else None,
                  "ineligible": inelig, "short": short, "per_query": per}
-            if kind != "vec":
+            if kind not in ("vec", "fusion"):
                 r["median_matches"] = statistics.median(len(a) for _, _, a in work) if work else None
             if errors:
                 r["first_error"] = errors[0]
             out["kinds"][name] = r
             print(f"[{name}] n={len(sqls)} err={len(errors)} qps={r['qps']} p50={fmt(r['p50_ms'])} "
                   f"p90={fmt(r['p90_ms'])} recall@{args.k}={r['recall']} ineligible={inelig} short={short}"
-                  + (f" median_matches={r['median_matches']}" if kind != "vec" else ""), flush=True)
+                  + (f" median_matches={r['median_matches']}" if "median_matches" in r else ""), flush=True)
             if errors:
                 print(f"[{name}] first error: {errors[0]}", flush=True)
     with open(args.out, "w") as f:
@@ -322,13 +382,17 @@ def main():
     ap.add_argument("--hnsw-m", type=int, default=16)
     ap.add_argument("--hnsw-efc", type=int, default=128)
     ap.add_argument("--hnsw-efs", type=int, default=64)
-    ap.add_argument("--kinds", default="vec,ft_wide,ft_narrow")
+    ap.add_argument("--kinds", default="vec,ft_wide,ft_narrow,fusion")
     ap.add_argument("--modes", default="auto,pre,iterative,post",
                     help="BY RANK modes for the ft_* kinds, comma-separated")
     ap.add_argument("--rank-option", action="append", default=[], help="extra BY RANK option, e.g. nprobe=16")
     ap.add_argument("--wide-band", type=band, default=(0.05, 0.20), help="share of rows the wide term matches")
     ap.add_argument("--narrow-band", type=band, default=(0.002, 0.01), help="share of rows the narrow term matches")
-    ap.add_argument("--queries", type=int, default=200, help="queries per filtered kind")
+    ap.add_argument("--fusion-band", type=band, default=(0.001, 0.10),
+                    help="share of rows each fusion query term matches")
+    ap.add_argument("--fusion-depth", type=int, default=50, help="fusion: BM25 and vector list length")
+    ap.add_argument("--rrf-k", type=int, default=60, help="fusion: reciprocal rank constant")
+    ap.add_argument("--queries", type=int, default=200, help="queries per filtered or fusion kind")
     ap.add_argument("--queries-max", type=int, default=1000, help="held-out queries read")
     ap.add_argument("-k", type=int, default=10)
     ap.add_argument("--concurrency", type=int, default=8)
