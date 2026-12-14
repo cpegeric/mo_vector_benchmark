@@ -54,11 +54,13 @@ sizes, its own `mo-data`), so switching between the base and the head build is o
 5. **Checks**: for a vector or hybrid query, `exact_sql` (the same query, exact: `mode=force`
    or a table without the index). For fulltext, leave it out: head must return the base's rows.
    Add `eligible_sql` when the query filters, so a wrong row fails the case.
-6. Run it on the base build and the head build, `compare`, and commit the case with both
-   result folders.
+6. Run it on the base build and the head build, `compare`, and commit only the case file;
+   the numbers go in the PR, the result folders stay on your own storage.
 
-Results go to `results/<UTC time>-<MatrixOne commit>-<case>/`. Commit the case and the two
-result folders, and link them from the PR. See `case_bench.py --help` for the file format.
+Results go to `<results dir>/<UTC time>-<MatrixOne commit>-<case>/`: `--results-dir`, else
+`$MO_BENCH_RESULTS`, else `results/` in the checkout, which git ignores. This repository is
+shared, so results are never committed: keep them on your own storage and put the numbers
+(base vs head, the compare verdict) in the PR. Commit only the case file.
 
 | Case | Issue | Data |
 |---|---|---|

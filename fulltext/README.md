@@ -208,15 +208,12 @@ the case; so do more short pages, more errors, or recall lower than the base by 
 Each case loads its corpus into its own database, builds the index, runs every query
 kind the index supports, and drops the database (`--keep` keeps it).
 
-Each run is stored in [`results/`](../results/) as `<UTC time>-<MatrixOne commit>[-<label>]/`:
-`meta.json` (MatrixOne and tool commits, host, suite settings, session variables, the note,
-each case's exit code and time), and per case `<case>.json.gz` (every query's result) and
-`<case>.log`. A full suite run is about 1 MB. Commit the folder and link it from the PR, so
-the evidence stays with the numbers. `--cases` runs a subset; `--large` adds pmc 100%, for
-changes whose behavior shows only at that size; `--gpu` adds the ivfpq and cagra hybrid
-cases, which need a GPU build of MatrixOne and are required when a change reaches a GPU
-path. `compare` prints every case's table and
-verdict and exits 1 when any case fails on quality.
+Each run is stored as `<results dir>/<UTC time>-<MatrixOne commit>[-<label>]/`: `meta.json`
+(MatrixOne and tool commits, host, suite settings, session variables, the note, each case's
+exit code and time), and per case `<case>.json.gz` (every query's result) and `<case>.log`.
+The results dir is `--results-dir`, else `$MO_BENCH_RESULTS`, else `results/` in the
+checkout, which git ignores. This repository is shared, so results are never committed:
+keep them on your own storage and put the numbers in the PR.
 
 Run both builds on the same machine with the same `.toml` cache sizes. Size the CN
 caches to the claim: `memory-capacity`, `disk-capacity` and `index-file-disk-capacity`

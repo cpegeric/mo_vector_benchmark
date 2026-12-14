@@ -23,6 +23,6 @@ memtrace*.log
 .gt_cache/
 bench_rerank*.json
 
-# old acceptance result folder; results/ is committed (logs included)
+# benchmark results: never committed (shared tool repo); see --results-dir / MO_BENCH_RESULTS
 /runs/
-!/results/**/*.log
+/results/

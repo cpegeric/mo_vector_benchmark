@@ -12,7 +12,7 @@
 **修复某条具体查询的 PR，用查询用例（query case）验收**：[`cases/`](cases/README.md)。
 `python cases/case_bench.py new <issue>_<名称>` 生成用例模板，写入问题里的 SQL、数据和索引，
 在 base 与 head 两个构建上各跑一次 `run`，再 `compare`（召回、错误行、报错、QPS / 延迟），
-并把用例和两份结果目录一起提交、在 PR 里链接。全文、向量、混合检索都适用；示例是
+只提交用例文件；结果留在自己的存储里，把对比数字写进 PR。全文、向量、混合检索都适用；示例是
 [`cases/34386_anli.json`](cases/34386_anli.json)（ANLI，[合成数据](anli/README.md)）。
 不要提交真实的客户或内部数据，用同结构、同取值分布的合成数据代替。
 
@@ -30,7 +30,7 @@
 | `cases/case_bench.py` | 查询用例：`new` 生成模板，`run` 在当前构建上跑用例，`compare` 对比 base 与 head，`report` 对比同一次运行中的 `variants`（如会话变量 A/B）；字段沿用 `cfg/*.json`（`database`、`table`、`index`、`env`、`dataset`） |
 | `scripts/cluster.sh` | 用指定的 `mo-service` 和集群目录（`etc/launch/*.toml`、独立 `mo-data`）启动、停止、重启本地 MatrixOne |
 | `anli/anli_synth.py` | 合成 ANLI 数据（#34386 的表结构与过滤分布），附 1000 行样本 |
-| `results/` | 验收套件与查询用例的结果，`<UTC 时间>-<MatrixOne commit>[-<用例>]/` |
+| `results/` | 验收套件与查询用例的默认结果目录（`--results-dir` 或 `MO_BENCH_RESULTS` 可改），已被 git 忽略；本仓库为共享工具，**不要提交结果** |
 
 ---
 

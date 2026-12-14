@@ -46,8 +46,9 @@ Case file keys:
 Every variant and query first gets one correctness pass (1 client): recall, wrong rows,
 errors, empty results, and the rows for compare. Then the timing rounds.
 
-Results go to results/<UTC time>-<MatrixOne commit>-<case>/ (meta.json, <case>.json.gz,
-<case>.log). compare exits 1 when quality fails: more errors or empty results, a wrong row,
+Results go to <results dir>/<UTC time>-<MatrixOne commit>-<case>/ (meta.json,
+<case>.json.gz, <case>.log): --results-dir, else $MO_BENCH_RESULTS, else results/ in the
+checkout (ignored by git). Results are not committed to this repository. compare exits 1 when quality fails: more errors or empty results, a wrong row,
 recall below the base by more than recall_tol, a query the base ran that head cannot, or
 (without exact answers) different rows than the base.
 """
@@ -70,7 +71,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pymysql
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESULTS = os.path.join(ROOT, "results")
+RESULTS = os.environ.get("MO_BENCH_RESULTS") or os.path.join(ROOT, "results")
 sys.path.insert(0, ROOT)
 
 
@@ -623,7 +624,7 @@ def main():
     run.add_argument("--data-root", default=None, help="dataset folder for relative dataset paths "
                                                        "(default WIKI_DATA_ROOT, then the repo)")
     run.add_argument("--note", default="", help="free text stored in meta.json")
-    run.add_argument("--out", default=None, help="result folder (default: results/<UTC time>-<commit>-<case>)")
+    run.add_argument("--out", default=None, help="result folder (default: <results dir>/<UTC time>-<commit>-<case>)")
     run.add_argument("--settle", type=int, default=10, help="seconds after the checkpoint before timing")
     run.add_argument("--keep", action="store_true", help="keep the case database")
     new = sub.add_parser("new", help="write a starter case file cases/<name>.json")
@@ -636,7 +637,13 @@ def main():
     cmp_.add_argument("--qps-slower", type=float, default=0.15)
     rep = sub.add_parser("report", help="one run: variants side by side; exits 1 when their rows differ")
     rep.add_argument("run")
+    for p in (run, cmp_, rep):
+        p.add_argument("--results-dir", default=None,
+                       help="results folder (default: $MO_BENCH_RESULTS, else results/ in the checkout)")
     args = ap.parse_args()
+    if getattr(args, "results_dir", None):
+        global RESULTS
+        RESULTS = args.results_dir
     return {"run": cmd_run, "new": cmd_new, "compare": cmd_compare, "report": cmd_report}[args.command](args)
 
 

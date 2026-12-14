@@ -15,10 +15,12 @@ hybrid cases on ivfpq and cagra; run it on a GPU build when a change reaches a G
   # switch the MatrixOne build and restart, then run again, then
   python fulltext/acceptance.py compare 20261214-022305-63946d209f 20261215-091530-a1b2c3d4e5
 
-Each run goes to results/<UTC time>-<MatrixOne commit>[-<label>]/ in this repository:
-meta.json (builds, host, settings, cases), and per case <case>.json.gz with every query's
-result plus <case>.log. Commit the folder and link it from the PR. compare takes folder
-names under results/ or paths, prints each case's table and verdict and exits 1 when any
+Each run goes to <results dir>/<UTC time>-<MatrixOne commit>[-<label>]/: meta.json (builds,
+host, settings, cases), and per case <case>.json.gz with every query's result plus
+<case>.log. The results dir is --results-dir, else $MO_BENCH_RESULTS, else results/ in the
+checkout (ignored by git). Results are not committed to this repository: keep them on your
+own storage and put the numbers in the PR. compare takes folder names under the results dir
+or paths, prints each case's table and verdict and exits 1 when any
 case fails on quality.
 
 Corpora (under data_root, default data/):
@@ -42,7 +44,7 @@ import time
 import ft_bench
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RESULTS = os.path.join(os.path.dirname(HERE), "results")
+RESULTS = os.environ.get("MO_BENCH_RESULTS") or os.path.join(os.path.dirname(HERE), "results")
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hybrid"))
 import hybrid_bench  # noqa: E402
 
@@ -224,7 +226,7 @@ def main():
     run.add_argument("--config", required=True, help="{host,port,user,password} JSON")
     run.add_argument("--label", default=None, help="suffix for the result folder name, e.g. pr34578")
     run.add_argument("--note", default="", help="free text stored in meta.json, e.g. the PR or cache sizes")
-    run.add_argument("--out", default=None, help="result folder (default: results/<UTC time>-<commit>[-<label>])")
+    run.add_argument("--out", default=None, help="result folder (default: <results dir>/<UTC time>-<commit>[-<label>])")
     run.add_argument("--large", action="store_true", help="also run the large cases (pmc 100%%)")
     run.add_argument("--gpu", action="store_true",
                      help="also run the GPU cases (ivfpq, cagra); needs a GPU build of MatrixOne")
@@ -232,12 +234,17 @@ def main():
     run.add_argument("--set", action="append", default=[], help="session variable name=value")
     run.add_argument("--keep", action="store_true", help="keep each case's database after the run")
     cmp_ = sub.add_parser("compare", help="compare two runs")
-    cmp_.add_argument("base", help="result folder name under results/, or a path")
-    cmp_.add_argument("head", help="result folder name under results/, or a path")
+    cmp_.add_argument("base", help="result folder name under the results dir, or a path")
+    cmp_.add_argument("head", help="result folder name under the results dir, or a path")
     for p in (run, cmp_):
         p.add_argument("--suite", default="ftcfg/acceptance.json")
         p.add_argument("--cases", default=None, help="comma-list of case names (default: all)")
+        p.add_argument("--results-dir", default=None,
+                       help="results folder (default: $MO_BENCH_RESULTS, else results/ in the checkout)")
     args = ap.parse_args()
+    if args.results_dir:
+        global RESULTS
+        RESULTS = args.results_dir
     suite = load_suite(args.suite)
     return cmd_run(args, suite) if args.command == "run" else cmd_compare(args, suite)
 
