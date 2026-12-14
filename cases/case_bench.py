@@ -5,7 +5,7 @@ build, and judge them like the acceptance suite. Fulltext, vector and hybrid que
 work: the runner only sends SQL. A case uses the keys of cfg/*.json where they mean the
 same thing (database, table, index, env, dataset).
 
-  python cases/case_bench.py new 12345_my_query        # starter file: cases/12345_my_query.json
+  python cases/case_bench.py new 12345_my_query        # starter file: cases/local/12345_my_query.json
   python cases/case_bench.py run cases/34386_anli.json --config ftcfg/ft2.json --note "PR 123 base"
   # switch the MatrixOne build and restart (scripts/cluster.sh), run again, then
   python cases/case_bench.py compare <base folder> <head folder>
@@ -603,7 +603,8 @@ STARTER = {
 
 
 def cmd_new(args):
-    path = os.path.join(ROOT, "cases", args.name + ".json")
+    os.makedirs(args.dir, exist_ok=True)
+    path = os.path.join(args.dir, args.name + ".json")
     if os.path.exists(path):
         raise SystemExit(f"{path} exists")
     starter = json.loads(json.dumps(STARTER).replace("NAME", args.name))
@@ -629,6 +630,9 @@ def main():
     run.add_argument("--keep", action="store_true", help="keep the case database")
     new = sub.add_parser("new", help="write a starter case file cases/<name>.json")
     new.add_argument("name", help="case name, e.g. 12345_short_description")
+    new.add_argument("--dir", default=os.path.join(ROOT, "cases", "local"),
+                     help="folder for the case file (default: cases/local/, ignored by git; "
+                          "the cases in cases/ are examples)")
     cmp_ = sub.add_parser("compare", help="compare two runs of a case")
     cmp_.add_argument("base")
     cmp_.add_argument("head")

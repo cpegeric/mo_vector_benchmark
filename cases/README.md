@@ -1,5 +1,9 @@
 # Query cases
 
+The case files here (`34386_anli.json`, `33857_ft2_stream.json`) are **examples**. This
+repository does not take new cases: keep your own in `cases/local/` (ignored by git, where
+`case_bench.py new` writes them), anywhere else with `--dir`, or in your own fork.
+
 A query case runs the specific queries a MatrixOne change fixes, on the base and the head
 build, and judges them like the acceptance suite. It works for fulltext, vector and hybrid
 queries: the runner only sends SQL.
@@ -42,7 +46,8 @@ sizes, its own `mo-data`), so switching between the base and the head build is o
 
 ## Write a case
 
-1. `python cases/case_bench.py new <issue>_<short_name>` writes `cases/<issue>_<short_name>.json`.
+1. `python cases/case_bench.py new <issue>_<short_name>` writes `cases/local/<issue>_<short_name>.json`
+   (ignored by git; `--dir` picks another folder).
 2. **Data**: reuse a dataset here when it reproduces the issue (`anli/`, the fulltext corpora,
    `wiki_all`). Otherwise add a small generator or sample next to it. Never commit real
    customer or internal data: generate rows with the same schema and value shares instead.
@@ -54,13 +59,16 @@ sizes, its own `mo-data`), so switching between the base and the head build is o
 5. **Checks**: for a vector or hybrid query, `exact_sql` (the same query, exact: `mode=force`
    or a table without the index). For fulltext, leave it out: head must return the base's rows.
    Add `eligible_sql` when the query filters, so a wrong row fails the case.
-6. Run it on the base build and the head build, `compare`, and commit only the case file;
-   the numbers go in the PR, the result folders stay on your own storage.
+6. Run it on the base build and the head build, `compare`, and put the numbers (and the
+   case's SQL, if reviewers need it) in the PR. The case file and the result folders stay
+   on your side; nothing is committed here.
 
 Results go to `<results dir>/<UTC time>-<MatrixOne commit>-<case>/`: `--results-dir`, else
 `$MO_BENCH_RESULTS`, else `results/` in the checkout, which git ignores. This repository is
 shared, so results are never committed: keep them on your own storage and put the numbers
-(base vs head, the compare verdict) in the PR. Commit only the case file.
+(base vs head, the compare verdict) in the PR.
+
+Examples:
 
 | Case | Issue | Data |
 |---|---|---|

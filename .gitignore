@@ -26,3 +26,5 @@ bench_rerank*.json
 # benchmark results: never committed (shared tool repo); see --results-dir / MO_BENCH_RESULTS
 /runs/
 /results/
+# own query cases (cases/ holds examples only)
+/cases/local/

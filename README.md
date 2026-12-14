@@ -10,9 +10,9 @@
 由同一个验收套件运行。
 
 **修复某条具体查询的 PR，用查询用例（query case）验收**：[`cases/`](cases/README.md)。
-`python cases/case_bench.py new <issue>_<名称>` 生成用例模板，写入问题里的 SQL、数据和索引，
+`python cases/case_bench.py new <issue>_<名称>` 在 `cases/local/`（已被 git 忽略）生成用例模板，写入问题里的 SQL、数据和索引，
 在 base 与 head 两个构建上各跑一次 `run`，再 `compare`（召回、错误行、报错、QPS / 延迟），
-只提交用例文件；结果留在自己的存储里，把对比数字写进 PR。全文、向量、混合检索都适用；示例是
+用例文件和结果都留在自己那边（或自己的 fork），把对比数字写进 PR；`cases/` 下的用例只是示例，本仓库不接收新用例。全文、向量、混合检索都适用；示例是
 [`cases/34386_anli.json`](cases/34386_anli.json)（ANLI，[合成数据](anli/README.md)）。
 不要提交真实的客户或内部数据，用同结构、同取值分布的合成数据代替。
 
