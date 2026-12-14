@@ -19,6 +19,7 @@ A case is a JSON file (see cases/34386_anli.json):
              a returned row outside it is a wrong result
   concurrency  client counts to time, e.g. [1, 8]; warmup: untimed passes first
 
+  python cases/case_bench.py new 12345_my_query        # starter file: cases/12345_my_query.json
   python cases/case_bench.py run cases/34386_anli.json --config ftcfg/ft2.json --note "PR 123 base"
   # switch the MatrixOne build and restart, then run again, then
   python cases/case_bench.py compare <base folder> <head folder>
@@ -313,6 +314,40 @@ def cmd_compare(args):
     return 1 if failures else 0
 
 
+STARTER = {
+    "name": "NAME",
+    "issue": "https://github.com/matrixorigin/matrixone/issues/NUMBER",
+    "description": "What the query does, what was wrong, and what this case checks.",
+    "data": {"schema": "anli/schema.sql", "csv": "anli/sample/anli_1000.csv.gz",
+             "table": "ca_comprehensive_dataset", "rows": 1000,
+             "load": "FIELDS TERMINATED BY ',' ENCLOSED BY '\"' LINES TERMINATED BY '\\n'"},
+    "settings": ["SET experimental_ivf_index = 1"],
+    "setup": ["CREATE INDEX idx_vec USING ivfflat ON ca_comprehensive_dataset(question_vector) LISTS = 16 "
+              "OP_TYPE 'vector_l2_ops'"],
+    "params": "anli/sample/anli_1000.queries.json",
+    "k": 30,
+    "queries": [{"name": "fixed_query",
+                 "sql": "SELECT md5_id FROM ca_comprehensive_dataset "
+                        "ORDER BY l2_distance(question_vector, '{vec}') LIMIT 30"}],
+    "exact_sql": "SELECT md5_id FROM ca_comprehensive_dataset "
+                 "ORDER BY l2_distance(question_vector, '{vec}') LIMIT 30 BY RANK WITH OPTION 'mode=force'",
+    "concurrency": [1, 8],
+    "warmup": 1,
+}
+
+
+def cmd_new(args):
+    path = os.path.join(ROOT, "cases", args.name + ".json")
+    if os.path.exists(path):
+        raise SystemExit(f"{path} exists")
+    with open(path, "w") as f:
+        json.dump({**STARTER, "name": args.name}, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print(f"wrote {path}: edit data, setup, params and queries; for fulltext drop exact_sql "
+          f"(compare then requires the base's rows); see cases/README.md")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -323,6 +358,8 @@ def main():
     run.add_argument("--out", default=None, help="result folder (default: results/<UTC time>-<commit>-<case>)")
     run.add_argument("--settle", type=int, default=10, help="seconds after the checkpoint before timing")
     run.add_argument("--keep", action="store_true", help="keep the case database")
+    new = sub.add_parser("new", help="write a starter case file cases/<name>.json")
+    new.add_argument("name", help="case name, e.g. 12345_short_description")
     cmp_ = sub.add_parser("compare", help="compare two runs of a case")
     cmp_.add_argument("base")
     cmp_.add_argument("head")
@@ -330,7 +367,7 @@ def main():
     cmp_.add_argument("--slower", type=float, default=0.10)
     cmp_.add_argument("--qps-slower", type=float, default=0.15)
     args = ap.parse_args()
-    return cmd_run(args) if args.command == "run" else cmd_compare(args)
+    return {"run": cmd_run, "new": cmd_new, "compare": cmd_compare}[args.command](args)
 
 
 if __name__ == "__main__":
