@@ -272,12 +272,30 @@ def exact_equal(kind_result):
 
 
 def same_rank_scores(base, head):
-    """Whether head has the base's score at every rank: tied results may swap ids, but a
-    result moved past one with a different score, or a changed score, does not match."""
+    """Whether head ranks like base. At every rank head has the base's score, and within
+    each group of equal scores it has the same ids: equal-score ties may reorder, but a
+    document that moved past one with a different score does not match. The last group
+    (the tie at the k-th result) may hold any document with that score, since documents
+    tied beyond the cutoff are equally valid. Without scores the ids must match in order."""
     a, b = base.get("scores"), head.get("scores")
     if a is None or b is None:
         return base["ids"] == head["ids"]
-    return len(a) == len(b) and all(abs(x - y) <= 1e-6 * max(1.0, abs(x)) for x, y in zip(a, b))
+    if len(a) != len(b):
+        return False
+
+    def same(x, y):
+        return abs(x - y) <= 1e-6 * max(1.0, abs(x))
+
+    if not all(same(x, y) for x, y in zip(a, b)):
+        return False
+    start = 0
+    for end in range(1, len(a) + 1):
+        if end < len(a) and same(a[end], a[start]):
+            continue
+        if end < len(a) and set(base["ids"][start:end]) != set(head["ids"][start:end]):
+            return False
+        start = end
+    return True
 
 
 def tie_overlap(base, head):

@@ -119,10 +119,12 @@ python fulltext/ft_bench.py compare runs/pmc25_base.json runs/pmc25_head.json
 - **top-k agreement**: the share of the base top-k that head returns. A head result
   outside the base top-k still agrees when its score ties the base's k-th score, since
   tied results have no order.
-- **same ranking**: the queries where head has the base's score at every rank. Tied
-  results may swap ids; a reordering of results with different scores, or a changed
-  score, does not match. fulltext scoring is deterministic, so this is expected to hold
-  for every query unless the change alters scoring on purpose.
+- **same ranking**: the queries where head has the base's score at every rank and, within
+  each group of equal scores, the same ids. Equal-score ties may reorder; a document that
+  moved past one with a different score, or a changed score, does not match. The last
+  group (a tie at the k-th result) may hold any document with that score, since documents
+  tied beyond the cutoff are equally valid. fulltext scoring is deterministic, so this is
+  expected to hold for every query unless the change alters scoring on purpose.
 - **phrase**: source found, identical match sets, and exact equality, for base and head.
 - QPS and p50/p90 side by side; a warning when `k`, concurrency, settings, data or row
   count differ.
