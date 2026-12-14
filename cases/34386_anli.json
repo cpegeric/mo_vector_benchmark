@@ -2,42 +2,60 @@
   "name": "34386_anli",
   "issue": "https://github.com/matrixorigin/matrixone/issues/34386",
   "description": "ANLI nightly: filtered ivfflat top 30 under a 0.96 L2 range, with five LOCATE filters (about 70% of rows pass). The original CTE query and the flat BY RANK form in each filter mode, on a synthetic sample with the nightly's schema and filter shares (anli/anli_synth.py). Several query vectors have fewer than 30 rows in range: the tail where a filtered search probes every list. Scale with anli_synth.py --rows for speed work.",
+  "database": "case_34386_anli",
+  "table": "ca_comprehensive_dataset",
   "data": {
     "schema": "anli/schema.sql",
     "csv": "anli/sample/anli_1000.csv.gz",
-    "table": "ca_comprehensive_dataset",
     "rows": 1000,
     "load": "FIELDS TERMINATED BY ',' ENCLOSED BY '\"' LINES TERMINATED BY '\\n'"
   },
-  "settings": [
-    "SET experimental_ivf_index = 1"
-  ],
+  "index": {
+    "name": "idx_vec_question",
+    "type": "ivfflat",
+    "column": "question_vector",
+    "lists": 16,
+    "op_type": "vector_l2_ops",
+    "include": [
+      "allow_access",
+      "allow_identities",
+      "content_type",
+      "delete_flag"
+    ]
+  },
   "setup": [
-    "CREATE INDEX idx_vec_question USING ivfflat ON ca_comprehensive_dataset(question_vector) LISTS = 16 OP_TYPE 'vector_l2_ops' INCLUDE (allow_access, allow_identities, content_type, delete_flag)",
     "CREATE FULLTEXT INDEX idx_ft_question ON ca_comprehensive_dataset(question) WITH PARSER ngram"
   ],
+  "env": {
+    "experimental_ivf_index": 1
+  },
   "params": "anli/sample/anli_1000.queries.json",
   "k": 30,
   "queries": [
     {
       "name": "cte_original",
-      "sql": "WITH t AS (SELECT md5_id, question, answer, content_type, source_type, l2_distance(question_vector, '{vec}') AS vec_dist, allow_access, allow_identities, delete_flag FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL) SELECT md5_id, question, answer, source_type, vec_dist FROM t WHERE vec_dist < 0.96 AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 ORDER BY vec_dist LIMIT 30"
+      "sql": "WITH t AS (SELECT md5_id, question, answer, content_type, source_type, l2_distance(question_vector, '{vec}') AS vec_dist, allow_access, allow_identities, delete_flag FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL) SELECT md5_id, question, answer, source_type, vec_dist FROM t WHERE vec_dist < 0.96 AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 ORDER BY vec_dist LIMIT 30",
+      "optional": false
     },
     {
       "name": "rank_auto",
-      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=auto'"
+      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=auto'",
+      "optional": true
     },
     {
       "name": "rank_pre",
-      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=pre'"
+      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=pre'",
+      "optional": true
     },
     {
       "name": "rank_post",
-      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=post'"
+      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=post'",
+      "optional": true
     },
     {
       "name": "rank_iterative_filter",
-      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=iterative_filter'"
+      "sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=iterative_filter'",
+      "optional": true
     }
   ],
   "exact_sql": "SELECT md5_id, question, answer, source_type, l2_distance(question_vector, '{vec}') AS vec_dist FROM ca_comprehensive_dataset WHERE question_vector IS NOT NULL AND delete_flag IS NULL AND (LOCATE('OPEN', allow_access) > 0 OR (LOCATE('ABO', allow_access) > 0 AND LOCATE('SA_O', allow_identities) > 0)) AND LOCATE('日更', content_type) = 0 AND LOCATE('直播', content_type) = 0 AND l2_distance(question_vector, '{vec}') < 0.96 ORDER BY vec_dist LIMIT 30 BY RANK WITH OPTION 'mode=force'",
@@ -46,5 +64,6 @@
     1,
     8
   ],
-  "warmup": 1
+  "warmup": 1,
+  "rounds": 3
 }

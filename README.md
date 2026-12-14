@@ -27,7 +27,8 @@
 | `gen.py`、`gen_multi.sh` | fbin → CSV（单文件 / 多进程分片） |
 | `sql_config_simple.json` | 三种查询的 SQL 模板与距离阈值 |
 | `cfg/*.json` | 各算法、各规模的示例配置；`cfg/templates/` 为 `run_matrix.py` 的规模模板 |
-| `cases/case_bench.py` | 查询用例：`new` 生成模板，`run` 在当前构建上跑用例，`compare` 对比 base 与 head |
+| `cases/case_bench.py` | 查询用例：`new` 生成模板，`run` 在当前构建上跑用例，`compare` 对比 base 与 head，`report` 对比同一次运行中的 `variants`（如会话变量 A/B）；字段沿用 `cfg/*.json`（`database`、`table`、`index`、`env`、`dataset`） |
+| `scripts/cluster.sh` | 用指定的 `mo-service` 和集群目录（`etc/launch/*.toml`、独立 `mo-data`）启动、停止、重启本地 MatrixOne |
 | `anli/anli_synth.py` | 合成 ANLI 数据（#34386 的表结构与过滤分布），附 1000 行样本 |
 | `results/` | 验收套件与查询用例的结果，`<UTC 时间>-<MatrixOne commit>[-<用例>]/` |
 

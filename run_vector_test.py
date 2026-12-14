@@ -192,13 +192,14 @@ def build_create_index_sql(table: str, index_cfg: dict) -> str:
     """根据 index 配置构造 CREATE INDEX SQL。支持 cagra / ivfpq / ivfflat / hnsw。"""
     idx_name = index_cfg.get("name", "idx_l2")
     idx_type = (index_cfg.get("type") or "ivfflat").lower()
+    col = index_cfg.get("column", "embedding")  # 向量列名（wiki 表为 embedding）
     dist = index_cfg.get("op_type", "vector_l2_ops")
     include_clause = _build_include_clause(index_cfg)
 
     if idx_type == "ivfflat":
         lists = index_cfg.get("lists", 1000)
         sql = (
-            f'CREATE INDEX {idx_name} USING ivfflat ON `{table}`(embedding) '
+            f'CREATE INDEX {idx_name} USING ivfflat ON `{table}`(`{col}`) '
             f'lists={lists} op_type "{dist}"'
         )
         # Index-build params passed as CREATE INDEX options (preferred over
@@ -220,7 +221,7 @@ def build_create_index_sql(table: str, index_cfg: dict) -> str:
         ef_c = index_cfg.get("ef_construction", 400)
         ef_s = index_cfg.get("ef_search", 200)
         sql = (
-            f'CREATE INDEX {idx_name} USING hnsw ON `{table}`(embedding) '
+            f'CREATE INDEX {idx_name} USING hnsw ON `{table}`(`{col}`) '
             f'm={m} ef_construction={ef_c} ef_search={ef_s} op_type "{dist}"'
         )
         # quantization: float32/float16/bf16/int8/uint8 (int8/uint8 are L2-only).
@@ -240,7 +241,7 @@ def build_create_index_sql(table: str, index_cfg: dict) -> str:
         gd = index_cfg.get("graph_degree", 64)
         itopk = index_cfg.get("itopk_size", 64)
         sql = (
-            f'CREATE INDEX {idx_name} USING cagra ON `{table}`(embedding) '
+            f'CREATE INDEX {idx_name} USING cagra ON `{table}`(`{col}`) '
             f'distribution_mode "{dm}" quantization "{q}" '
             f'intermediate_graph_degree={igd} graph_degree={gd} '
             f'itopk_size={itopk} op_type "{dist}"'
@@ -256,7 +257,7 @@ def build_create_index_sql(table: str, index_cfg: dict) -> str:
         q = index_cfg.get("quantization", "float32")
         dm = index_cfg.get("distribution_mode", "single")
         sql = (
-            f'CREATE INDEX {idx_name} USING ivfpq ON `{table}`(embedding) '
+            f'CREATE INDEX {idx_name} USING ivfpq ON `{table}`(`{col}`) '
             f"LISTS {lists} BITS_PER_CODE {bits_per_code} M {m} "
             f"OP_TYPE '{dist}' QUANTIZATION '{q}' "
             f"DISTRIBUTION_MODE '{dm}'"

@@ -1,0 +1,41 @@
+results: /Users/eric/github/mo_vector_benchmark/results/20261214-182209-8f8161e2cf-34386_anli
+load: 1000 rows into case_34386_anli.ca_comprehensive_dataset in 0.2s
+index: CREATE INDEX idx_vec_question USING ivfflat ON `ca_comprehensive_dataset`(`question_vector`) lists=16 op_type "vector_l2_ops" INCLUDE (`allow_access`, `allow_identities`, `content_type`, `delete_flag`) (0.2s)
+setup: CREATE FULLTEXT INDEX idx_ft_question ON ca_comprehensive_dataset(question) WITH PARSER ngram (0.1s)
+exact: 32 queries in 0.1s, rows per query 7-30
+[default/cte_original] correctness n=32 err=0 empty=0 recall=1.0 recall_zero=0 wrong_rows=0
+[default/rank_auto] correctness n=32 err=0 empty=0 recall=1.0 recall_zero=0 wrong_rows=0
+[default/rank_pre] correctness n=32 err=0 empty=0 recall=1.0 recall_zero=0 wrong_rows=0
+[default/rank_post] correctness n=32 err=0 empty=0 recall=0.8022 recall_zero=0 wrong_rows=0
+[default/rank_iterative_filter] correctness n=32 err=0 empty=0 recall=1.0 recall_zero=0 wrong_rows=0
+[default/cte_original] r0 c=1 calls=32 err=0 qps=365.0 p50=2.58ms p90=2.92ms p99=3.04ms
+[default/cte_original] r0 c=8 calls=32 err=0 qps=1358.8 p50=3.55ms p90=6.24ms p99=7.22ms
+[default/rank_auto] r0 c=1 calls=32 err=0 qps=322.4 p50=2.87ms p90=3.24ms p99=4.14ms
+[default/rank_auto] r0 c=8 calls=32 err=0 qps=1319.0 p50=3.78ms p90=5.74ms p99=8.31ms
+[default/rank_pre] r0 c=1 calls=32 err=0 qps=315.2 p50=2.85ms p90=3.11ms p99=6.59ms
+[default/rank_pre] r0 c=8 calls=32 err=0 qps=1099.6 p50=4.99ms p90=9.14ms p99=11.16ms
+[default/rank_post] r0 c=1 calls=32 err=0 qps=372.6 p50=2.48ms p90=2.66ms p99=4.79ms
+[default/rank_post] r0 c=8 calls=32 err=0 qps=1335.4 p50=3.57ms p90=5.8ms p99=6.63ms
+[default/rank_iterative_filter] r0 c=1 calls=32 err=0 qps=347.4 p50=2.6ms p90=3.11ms p99=4.61ms
+[default/rank_iterative_filter] r0 c=8 calls=32 err=0 qps=1432.8 p50=3.59ms p90=5.21ms p99=5.84ms
+[default/rank_auto] r1 c=1 calls=32 err=0 qps=328.3 p50=2.87ms p90=2.99ms p99=3.54ms
+[default/rank_auto] r1 c=8 calls=32 err=0 qps=1250.5 p50=4.22ms p90=6.46ms p99=6.84ms
+[default/rank_pre] r1 c=1 calls=32 err=0 qps=290.6 p50=3.04ms p90=4.09ms p99=5.71ms
+[default/rank_pre] r1 c=8 calls=32 err=0 qps=862.4 p50=7.22ms p90=11.01ms p99=12.97ms
+[default/rank_post] r1 c=1 calls=32 err=0 qps=365.8 p50=2.55ms p90=2.87ms p99=3.16ms
+[default/rank_post] r1 c=8 calls=32 err=0 qps=1232.9 p50=3.18ms p90=6.62ms p99=9.34ms
+[default/rank_iterative_filter] r1 c=1 calls=32 err=0 qps=366.9 p50=2.39ms p90=3.05ms p99=3.68ms
+[default/rank_iterative_filter] r1 c=8 calls=32 err=0 qps=1433.4 p50=3.43ms p90=6.64ms p99=7.75ms
+[default/cte_original] r1 c=1 calls=32 err=0 qps=346.4 p50=2.59ms p90=2.89ms p99=7.48ms
+[default/cte_original] r1 c=8 calls=32 err=0 qps=1253.8 p50=4.43ms p90=5.74ms p99=6.57ms
+[default/rank_pre] r2 c=1 calls=32 err=0 qps=331.6 p50=2.78ms p90=3.02ms p99=5.13ms
+[default/rank_pre] r2 c=8 calls=32 err=0 qps=1363.3 p50=3.76ms p90=5.77ms p99=6.16ms
+[default/rank_post] r2 c=1 calls=32 err=0 qps=391.3 p50=2.41ms p90=2.6ms p99=2.82ms
+[default/rank_post] r2 c=8 calls=32 err=0 qps=1573.0 p50=3.37ms p90=4.73ms p99=6.56ms
+[default/rank_iterative_filter] r2 c=1 calls=32 err=0 qps=333.2 p50=2.77ms p90=3.34ms p99=5.19ms
+[default/rank_iterative_filter] r2 c=8 calls=32 err=0 qps=1447.5 p50=3.42ms p90=5.53ms p99=5.89ms
+[default/cte_original] r2 c=1 calls=32 err=0 qps=356.5 p50=2.63ms p90=2.84ms p99=3.65ms
+[default/cte_original] r2 c=8 calls=32 err=0 qps=1345.4 p50=3.74ms p90=5.91ms p99=7.05ms
+[default/rank_auto] r2 c=1 calls=32 err=0 qps=312.0 p50=2.95ms p90=3.28ms p99=4.53ms
+[default/rank_auto] r2 c=8 calls=32 err=0 qps=1337.6 p50=4.08ms p90=5.38ms p99=6.65ms
+run /Users/eric/github/mo_vector_benchmark/results/20261214-182209-8f8161e2cf-34386_anli: done

@@ -1,0 +1,55 @@
+{
+  "name": "33857_ft2_stream",
+  "issue": "https://github.com/matrixorigin/matrixone/issues/33857",
+  "description": "fulltext2 no-LIMIT streams on pmc 25% (143,550 docs, 111 segments): serial (fulltext2_threads_search=1) against parallel (default) in one run. Each query returns its match count and score sum, which must not change between builds. Needs the pmc 25% corpus (fulltext/pmc_corpus.py) under --data-root.",
+  "database": "case_33857_ft2_stream",
+  "table": "t",
+  "data": {
+    "schema": "cases/schema/ft_body.sql",
+    "csv": "pmc25.csv",
+    "rows": 143550,
+    "load": "FIELDS TERMINATED BY ',' ENCLOSED BY '\"' LINES TERMINATED BY '\\n' (id, body)"
+  },
+  "setup": [
+    "CREATE FULLTEXT2 INDEX ft ON t(body)"
+  ],
+  "ready_sql": "SELECT COUNT(*) FROM t WHERE MATCH(body) AGAINST('raw')",
+  "env": {
+    "experimental_fulltext2_index": 1
+  },
+  "variants": {
+    "serial": {
+      "fulltext2_threads_search": 1
+    },
+    "parallel": {}
+  },
+  "params": "pmc25.queries.json",
+  "queries": [
+    {
+      "name": "nl_phrase",
+      "sql": "SELECT CONCAT(COUNT(*), ':', ROUND(SUM(score), 2)) FROM (SELECT MATCH(body) AGAINST('{q}') AS score FROM t WHERE MATCH(body) AGAINST('{q}')) s",
+      "params": "pmc25.oracle.json"
+    },
+    {
+      "name": "nl_term",
+      "sql": "SELECT CONCAT(COUNT(*), ':', ROUND(SUM(score), 2)) FROM (SELECT MATCH(body) AGAINST('{terms}') AS score FROM t WHERE MATCH(body) AGAINST('{terms}')) s",
+      "where": {
+        "nterms": 1
+      }
+    },
+    {
+      "name": "bm25",
+      "sql": "SELECT CONCAT(COUNT(*), ':', ROUND(SUM(score), 2)) FROM (SELECT MATCH(body) AGAINST('{terms}' IN BM25 MODE) AS score FROM t WHERE MATCH(body) AGAINST('{terms}' IN BM25 MODE)) s"
+    },
+    {
+      "name": "boolean_or",
+      "sql": "SELECT CONCAT(COUNT(*), ':', ROUND(SUM(score), 2)) FROM (SELECT MATCH(body) AGAINST('{terms}' IN BOOLEAN MODE) AS score FROM t WHERE MATCH(body) AGAINST('{terms}' IN BOOLEAN MODE)) s"
+    }
+  ],
+  "concurrency": [
+    1,
+    8
+  ],
+  "warmup": 2,
+  "rounds": 3
+}
