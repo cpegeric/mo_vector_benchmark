@@ -1,0 +1,26 @@
+{
+  "matrixone_commit": "8f8161e2cf",
+  "matrixone_version": "8.0.30-MatrixOne-v2",
+  "tool_commit": "e09a696844-dirty",
+  "started_utc": "2026-12-14T17:13:14+00:00",
+  "host": "mo.local",
+  "platform": "macOS-26.5.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "suite": "ftcfg/acceptance.json",
+  "k": 10,
+  "concurrency": 8,
+  "warmup": 1,
+  "session_settings": [],
+  "note": "main (8f8161e2cf): fulltext2 perf commit review; #33857 baseline, run 1",
+  "cases": {
+    "pmc25_fulltext2": {
+      "rc": 0,
+      "seconds": 199
+    },
+    "wiki_zh_fulltext2": {
+      "rc": 0,
+      "seconds": 107
+    }
+  },
+  "finished_utc": "2026-12-14T17:18:21+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "matrixone_commit": "8f8161e2cf",
+  "matrixone_version": "8.0.30-MatrixOne-v2",
+  "tool_commit": "e09a696844-dirty",
+  "started_utc": "2026-12-14T17:33:25+00:00",
+  "host": "mo.local",
+  "platform": "macOS-26.5.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "suite": "ftcfg/acceptance.json",
+  "k": 10,
+  "concurrency": 8,
+  "warmup": 1,
+  "session_settings": [],
+  "note": "#33857 parallel no-LIMIT stream (8f8161e2cf + working tree)",
+  "cases": {
+    "pmc25_fulltext2": {
+      "rc": 0,
+      "seconds": 204
+    },
+    "wiki_zh_fulltext2": {
+      "rc": 0,
+      "seconds": 108
+    }
+  },
+  "finished_utc": "2026-12-14T17:38:37+00:00"
+}

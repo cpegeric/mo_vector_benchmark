@@ -23,6 +23,20 @@ Query kinds (--kinds):
             sentence: every match is read (no top-k), so the article the sentence came
             from must be among them; for the first --exact-check sentences the match set
             is also compared with an exact scan (ILIKE, then a whole-word check)
+  boolean_ops    IN BOOLEAN MODE with operators, from the multi-term queries in turn:
+            '+a +b', '+a -b', '+a b c' (MUST, MUST NOT, MUST plus SHOULD), ORDER BY score
+            DESC LIMIT k
+  phrase_must    '+"w1 w2 w3" +w_last' IN BOOLEAN MODE from each oracle sentence (a
+            required phrase plus a required term; Chinese: '+"<4 chars>" +<next 2>'),
+            ORDER BY score DESC LIMIT k
+  prefix_phrase  Chinese only: the first 7 characters of each oracle sentence plus '*'
+            IN BOOLEAN MODE, a CJK operand whose last word is a prefix. A '*' inside
+            quotes is not a prefix in fulltext2 (nor MySQL), so English has no such kind
+  stream_nl, stream_sentence, stream_bm25, stream_boolean (fulltext2)
+            the no-LIMIT (streaming) search: SELECT COUNT(*), SUM(score) over every
+            match of the single-term NL queries, the oracle sentences in NL mode (a
+            phrase), and the query terms IN BM25 MODE and IN BOOLEAN MODE; compare
+            checks each query's match count and score sum
 
 Terms come from <data>.queries.json, sentences from <data>.oracle.json, documents from
 <data>.csv (see corpus_common.py; build them with pmc_corpus.py, wiki_corpus.py or
@@ -47,7 +61,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pymysql
 
-ALL_KINDS = ["boolean", "bm25", "nl", "phrase", "relevance"]
+ALL_KINDS = ["boolean", "bm25", "nl", "phrase", "relevance", "boolean_ops", "phrase_must", "prefix_phrase",
+             "stream_nl", "stream_sentence", "stream_bm25", "stream_boolean"]
+STREAM_KINDS = ("stream_nl", "stream_sentence", "stream_bm25", "stream_boolean")
 
 
 def esc(s):
@@ -139,8 +155,15 @@ def cmd_index(args, sess):
 # ---------- bench ----------
 
 def kind_sql(kind, q, k):
+    if kind in STREAM_KINDS:
+        mode = {"stream_nl": "", "stream_sentence": "", "stream_bm25": " IN BM25 MODE",
+                "stream_boolean": " IN BOOLEAN MODE"}[kind]
+        m = f"MATCH(body) AGAINST('{esc(q)}'{mode})"
+        return f"SELECT COUNT(*), SUM(score) FROM (SELECT {m} AS score FROM t WHERE {m}) s"
     if kind == "relevance":
         kind = "bm25"
+    if kind in ("boolean_ops", "phrase_must", "prefix_phrase"):
+        kind = "boolean"
     if kind == "phrase":
         return f"SELECT id FROM t WHERE MATCH(body) AGAINST('\"{esc(q)}\"' IN BOOLEAN MODE)"
     mode = {"boolean": " IN BOOLEAN MODE", "bm25": " IN BM25 MODE", "nl": ""}[kind]
@@ -151,12 +174,36 @@ def kind_sql(kind, q, k):
 def workload(kind, args):
     if kind == "relevance":
         return [q["terms"] for q in json.load(open(args.data + ".qrels.json"))]
-    if kind == "phrase":
+    if kind in ("phrase", "stream_sentence"):
         return [o["q"] for o in json.load(open(args.data + ".oracle.json"))]
+    if kind in ("phrase_must", "prefix_phrase"):
+        return [q for q in map(lambda o: operator_query(kind, o["q"]), json.load(open(args.data + ".oracle.json"))) if q]
     qs = json.load(open(args.data + ".queries.json"))
-    if kind == "nl":
+    if kind == "boolean_ops":
+        multi = [q["terms"].split() for q in qs if q["nterms"] >= 2]
+        shapes = (lambda t: f"+{t[0]} +{t[1]}", lambda t: f"+{t[0]} -{t[1]}", lambda t: f"+{t[0]} " + " ".join(t[1:]))
+        return [shapes[i % 3](t) for i, t in enumerate(multi)]
+    if kind in ("nl", "stream_nl"):
         qs = [q for q in qs if q["nterms"] == 1]
     return [q["terms"] for q in qs]
+
+
+def operator_query(kind, sentence):
+    """A boolean-mode query with operators built from an oracle sentence's words, or None
+    when the sentence is too short. Words keep letters and digits only, so no operator or
+    quote leaks in from the text."""
+    run = re.match(r"[\u4e00-\u9fff]+", sentence)
+    if run:
+        run = run.group(0)
+        if kind == "phrase_must" and len(run) >= 6:
+            return f'+"{run[:4]}" +{run[4:6]}'
+        if kind == "prefix_phrase" and len(run) >= 8:
+            return run[:7] + "*"
+        return None
+    words = [w for w in (re.sub(r"[^0-9A-Za-z\u00c0-\uffff]", "", w) for w in sentence.split()) if w]
+    if kind == "phrase_must" and len(words) >= 4:
+        return f'+"{words[0]} {words[1]} {words[2]}" +{words[-1]}'
+    return None
 
 
 def run_pass(sess, sqls, concurrency):
@@ -223,6 +270,9 @@ def cmd_bench(args, sess, meta):
                 pq["source"] = o["ids"]
             r["source_found"] = source_found(r["per_query"])
             r["exact_check"] = exact_check(cur, oracle[:args.exact_check], res)
+        elif kind in STREAM_KINDS:
+            r["empty"] = sum(1 for _, ids, _, e in res if not e and not ids[0])
+            r["matches"] = sum(ids[0] for _, ids, _, e in res if not e)
         else:
             r["empty"] = sum(1 for _, ids, _, e in res if not e and not ids)
         if kind == "relevance":
@@ -233,6 +283,8 @@ def cmd_bench(args, sess, meta):
         out["kinds"][kind] = r
         extra = (f" source_found={r['source_found']} exact_equal={r['exact_check']['equal']}/{r['exact_check']['checked']}"
                  if kind == "phrase" else f" empty={r['empty']}")
+        if kind in STREAM_KINDS:
+            extra += f" matches={r['matches']}"
         if kind == "relevance":
             extra += f" recall@{args.k}(relevant)={r['rel_recall']} mrr={r['mrr']}"
         print(f"[{kind}] n={len(qs)} err={len(errors)} qps={r['qps']} p50={fmt(r['p50_ms'])} "
@@ -379,6 +431,19 @@ def compare_results(a, b, slower=0.10):
                 failures.append(f"phrase: {n - same} of {n} match sets changed")
             if int(eb.split("/")[0]) < int(ea.split("/")[0]):
                 failures.append(f"phrase: exact equal {ea} -> {eb}")
+        elif kind in STREAM_KINDS:
+            n = changed = 0
+            for x, y in zip(ka["per_query"], kb["per_query"]):
+                if x["error"] or y["error"]:
+                    continue
+                n += 1
+                sa, sb = (x["scores"] or [0])[0] or 0, (y["scores"] or [0])[0] or 0
+                if x["ids"] != y["ids"] or abs(sa - sb) > 1e-5 * max(1.0, abs(sa)):
+                    changed += 1
+                    worst.append((0.0, kind, x["q"]))
+            r["quality"] = f"same count and score sum {n - changed}/{n}, matches {ka['matches']} -> {kb['matches']}"
+            if changed:
+                failures.append(f"{kind}: count or score sum changed in {changed} of {n} queries")
         else:
             ov, ranked = [], 0
             for x, y in zip(ka["per_query"], kb["per_query"]):
@@ -414,11 +479,11 @@ def print_compare(a, b, slower=0.10):
         if a["meta"].get(key) != b["meta"].get(key):
             print(f"WARNING: {key} differs: {a['meta'].get(key)} vs {b['meta'].get(key)}")
     rows, failures, warnings, worst = compare_results(a, b, slower)
-    print(f"\n{'kind':8s} {'qps base':>9s} {'qps head':>9s} {'p50 base':>9s} {'p50 head':>9s} "
+    print(f"\n{'kind':15s} {'qps base':>9s} {'qps head':>9s} {'p50 base':>9s} {'p50 head':>9s} "
           f"{'p90 base':>9s} {'p90 head':>9s}  quality")
     for r in rows:
         ka, kb = r["base"], r["head"]
-        print(f"{r['kind']:8s} {ka['qps']:9.1f} {kb['qps']:9.1f} {fmt(ka['p50_ms']):>9s} {fmt(kb['p50_ms']):>9s} "
+        print(f"{r['kind']:15s} {ka['qps']:9.1f} {kb['qps']:9.1f} {fmt(ka['p50_ms']):>9s} {fmt(kb['p50_ms']):>9s} "
               f"{fmt(ka['p90_ms']):>9s} {fmt(kb['p90_ms']):>9s}  {r['quality']}")
     if worst:
         print("\nlowest top-k agreement:")
@@ -470,7 +535,7 @@ def main():
     if args.kinds is None:
         has_qrels = bool(args.data) and os.path.exists(args.data + ".qrels.json")
         args.kinds = ",".join(k for k in ALL_KINDS
-                              if (args.index == "fulltext2" or k not in ("bm25", "relevance"))
+                              if (args.index == "fulltext2" or k not in ("bm25", "relevance", *STREAM_KINDS))
                               and (k != "relevance" or has_qrels))
     bad = set(args.kinds.split(",")) - set(ALL_KINDS)
     if bad:

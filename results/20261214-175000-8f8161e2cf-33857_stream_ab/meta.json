@@ -1,0 +1,6 @@
+{
+  "matrixone_commit": "8f8161e2cf",
+  "note": "#33857 parallel no-LIMIT stream: serial (fulltext2_threads_search=1) vs parallel (default) on one pmc 25% index (111 segments), 3 alternating rounds, 1 and 8 clients, ft_bench stream_* and nl kinds; CN restarted before each mode. Build: 8f8161e2cf + #33857 working tree with per-query threads (RuntimeConfig.NThreads).",
+  "host": "Apple M2 Max, 12 cores, 32 GB",
+  "cases": {"stream_ab": {"rc": 0}}
+}
