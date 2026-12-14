@@ -23,5 +23,6 @@ memtrace*.log
 .gt_cache/
 bench_rerank*.json
 
-# fulltext acceptance results
+# old acceptance result folder; results/ is committed (logs included)
 /runs/
+!/results/**/*.log

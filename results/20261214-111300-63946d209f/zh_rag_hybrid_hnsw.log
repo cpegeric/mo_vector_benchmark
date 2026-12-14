@@ -1,0 +1,13 @@
+load: 126515 rows (126515 lines) in 9.0s
+index: CREATE FULLTEXT2 INDEX ft ON t(body) WITH PARSER gojieba in 2.7s
+index: CREATE INDEX vi USING hnsw ON t(emb) M 16 EF_CONSTRUCTION 128 EF_SEARCH 64 OP_TYPE 'vector_l2_ops' in 10.9s
+[vec] n=1000 err=0 qps=4552.2 p50=1.5ms p90=2.1ms recall@10=0.9657 ineligible=0 short=0
+[ft_wide_auto] n=200 err=0 qps=974.0 p50=7.3ms p90=9.7ms recall@10=0.991 ineligible=0 short=0 median_matches=18130.5
+[ft_wide_pre] n=200 err=0 qps=990.2 p50=7.2ms p90=9.5ms recall@10=0.991 ineligible=0 short=0 median_matches=18130.5
+[ft_wide_iterative] n=200 err=0 qps=1010.4 p50=7.1ms p90=9.2ms recall@10=0.991 ineligible=0 short=0 median_matches=18130.5
+[ft_wide_post] n=200 err=0 qps=1007.4 p50=7.2ms p90=9.2ms recall@10=0.991 ineligible=0 short=0 median_matches=18130.5
+[ft_narrow_auto] n=200 err=0 qps=1177.4 p50=6.7ms p90=8.0ms recall@10=0.9955 ineligible=0 short=0 median_matches=1192.0
+[ft_narrow_pre] n=200 err=0 qps=1225.3 p50=6.5ms p90=7.8ms recall@10=0.9955 ineligible=0 short=0 median_matches=1192.0
+[ft_narrow_iterative] n=200 err=0 qps=1211.0 p50=6.4ms p90=7.8ms recall@10=0.9955 ineligible=0 short=0 median_matches=1192.0
+[ft_narrow_post] n=200 err=0 qps=1273.1 p50=6.4ms p90=7.8ms recall@10=0.9955 ineligible=0 short=0 median_matches=1192.0
+wrote /Volumes/CORSAIR/claude/bench/ftbench/runs/base2/zh_rag_hybrid_hnsw.json

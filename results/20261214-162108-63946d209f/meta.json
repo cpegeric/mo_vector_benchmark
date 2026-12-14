@@ -1,0 +1,17 @@
+{
+  "matrixone_commit": "63946d209f",
+  "tool_commit": "see note",
+  "started_utc": "2026-12-14T16:21:08+00:00",
+  "host": "Apple M2 Max, 12 cores, 32 GB",
+  "suite": "ftcfg/acceptance.json",
+  "k": 10,
+  "concurrency": 8,
+  "warmup": 1,
+  "session_settings": [],
+  "note": "rag12k fulltext2 case (imported)",
+  "cases": {
+    "rag12k_fulltext2": {
+      "rc": 0
+    }
+  }
+}

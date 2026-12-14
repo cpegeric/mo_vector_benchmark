@@ -186,10 +186,10 @@ python fulltext/rag12k_corpus.py --download --src data/rag12k_src -o data/rag12k
 Then run the suite on each build and compare:
 
 ```bash
-python fulltext/acceptance.py run --config ftcfg/ft2.json --label base
+python fulltext/acceptance.py run --config ftcfg/ft2.json --note "PR 12345 base"
 # switch the MatrixOne binary and restart
-python fulltext/acceptance.py run --config ftcfg/ft2.json --label head
-python fulltext/acceptance.py compare base head
+python fulltext/acceptance.py run --config ftcfg/ft2.json --note "PR 12345 head"
+python fulltext/acceptance.py compare 20261214-022305-63946d209f 20261215-091530-a1b2c3d4e5
 ```
 
 Every hybrid dataset runs with fulltext2 plus each available vector index (ivfflat and
@@ -206,8 +206,13 @@ the case; so do more short pages, more errors, or recall lower than the base by 
 `recall_tol` (0.02).
 
 Each case loads its corpus into its own database, builds the index, runs every query
-kind the index supports, and drops the database (`--keep` keeps it). Results and logs
-go to `runs/fulltext/<label>/`. `--cases` runs a subset; `--large` adds pmc 100%, for
+kind the index supports, and drops the database (`--keep` keeps it).
+
+Each run is stored in [`results/`](../results/) as `<UTC time>-<MatrixOne commit>[-<label>]/`:
+`meta.json` (MatrixOne and tool commits, host, suite settings, session variables, the note,
+each case's exit code and time), and per case `<case>.json.gz` (every query's result) and
+`<case>.log`. A full suite run is about 1 MB. Commit the folder and link it from the PR, so
+the evidence stays with the numbers. `--cases` runs a subset; `--large` adds pmc 100%, for
 changes whose behavior shows only at that size; `--gpu` adds the ivfpq and cagra hybrid
 cases, which need a GPU build of MatrixOne and are required when a change reaches a GPU
 path. `compare` prints every case's table and

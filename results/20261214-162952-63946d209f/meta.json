@@ -1,0 +1,22 @@
+{
+  "matrixone_commit": "63946d209f",
+  "matrixone_version": "8.0.30-MatrixOne-v",
+  "tool_commit": "32e21af1e5-dirty",
+  "started_utc": "2026-12-14T16:29:52+00:00",
+  "host": "mo.local",
+  "platform": "macOS-26.5.1-arm64-arm-64bit-Mach-O",
+  "cpus": 12,
+  "suite": "ftcfg/acceptance.json",
+  "k": 10,
+  "concurrency": 8,
+  "warmup": 1,
+  "session_settings": [],
+  "note": "second rag12k_fulltext2 run on the same build (first run of the results/ layout)",
+  "cases": {
+    "rag12k_fulltext2": {
+      "rc": 0,
+      "seconds": 47
+    }
+  },
+  "finished_utc": "2026-12-14T16:30:39+00:00"
+}

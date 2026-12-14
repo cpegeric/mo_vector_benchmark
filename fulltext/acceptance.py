@@ -11,13 +11,15 @@ The cases are in ftcfg/acceptance.json:
 --large adds pmc 100%, for changes whose behavior shows only at that size. --gpu adds the
 hybrid cases on ivfpq and cagra; run it on a GPU build when a change reaches a GPU path.
 
-  python fulltext/acceptance.py run --config ftcfg/ft2.json --label base
-  # switch the MatrixOne build and restart, then
-  python fulltext/acceptance.py run --config ftcfg/ft2.json --label head
-  python fulltext/acceptance.py compare base head
+  python fulltext/acceptance.py run --config ftcfg/ft2.json
+  # switch the MatrixOne build and restart, then run again, then
+  python fulltext/acceptance.py compare 20261214-022305-63946d209f 20261215-091530-a1b2c3d4e5
 
-Results go to runs/fulltext/<label>/<case>.json with a log per case. compare prints
-each case's table and verdict and exits 1 when any case fails on quality.
+Each run goes to results/<UTC time>-<MatrixOne commit>[-<label>]/ in this repository:
+meta.json (builds, host, settings, cases), and per case <case>.json.gz with every query's
+result plus <case>.log. Commit the folder and link it from the PR. compare takes folder
+names under results/ or paths, prints each case's table and verdict and exits 1 when any
+case fails on quality.
 
 Corpora (under data_root, default data/):
   pmc25       python fulltext/pmc_corpus.py --download --percent 25 -o data/pmc25
@@ -27,8 +29,12 @@ Corpora (under data_root, default data/):
                   --dump zhwiki-...-multistream1.xml-p1p187712.bz2 zhwiki-...-multistream2.xml-p187713p630160.bz2
 """
 import argparse
+import datetime
+import gzip
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -36,6 +42,7 @@ import time
 import ft_bench
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+RESULTS = os.path.join(os.path.dirname(HERE), "results")
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "hybrid"))
 import hybrid_bench  # noqa: E402
 
@@ -60,12 +67,82 @@ def select_cases(suite, large, gpu, names):
     return cases
 
 
+def connect(config):
+    import pymysql
+    cfg = json.load(open(config))
+    return pymysql.connect(host=cfg["host"], port=cfg["port"], user=cfg["user"], password=cfg["password"],
+                           autocommit=True)
+
+
+def server_version(config):
+    c = connect(config)
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT git_version(), version()")
+        commit, version = cur.fetchone()
+    finally:
+        c.close()
+    return commit, version
+
+
+def tool_commit():
+    try:
+        out = subprocess.run(["git", "-C", os.path.dirname(HERE), "rev-parse", "--short=10", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", os.path.dirname(HERE), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return out + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def write_meta(out_dir, meta):
+    with open(os.path.join(out_dir, "meta.json"), "w") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+
+
+def gzip_result(path):
+    if os.path.exists(path):
+        with open(path, "rb") as src, gzip.open(path + ".gz", "wb", compresslevel=9) as dst:
+            shutil.copyfileobj(src, dst)
+        os.remove(path)
+
+
+def load_result(run_dir, case):
+    path = os.path.join(run_dir, case + ".json")
+    if os.path.exists(path + ".gz"):
+        with gzip.open(path + ".gz", "rt") as f:
+            return json.load(f)
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return None
+
+
+def run_dir(name):
+    return name if os.path.isdir(name) else os.path.join(RESULTS, name)
+
+
 def cmd_run(args, suite):
-    out_dir = os.path.join(args.runs, args.label)
+    commit, version = server_version(args.config)
+    started = datetime.datetime.now(datetime.timezone.utc)
+    name = f"{started:%Y%m%d-%H%M%S}-{commit}" + (f"-{args.label}" if args.label else "")
+    out_dir = args.out or os.path.join(RESULTS, name)
     os.makedirs(out_dir, exist_ok=True)
     data_root = args.data_root or suite["data_root"]
+    cases = select_cases(suite, args.large, args.gpu, args.cases)
+    meta = {
+        "matrixone_commit": commit, "matrixone_version": version, "tool_commit": tool_commit(),
+        "started_utc": started.isoformat(timespec="seconds"), "host": platform.node(),
+        "platform": platform.platform(), "cpus": os.cpu_count(), "suite": args.suite,
+        "k": suite["k"], "concurrency": suite["concurrency"], "warmup": suite["warmup"],
+        "session_settings": args.set, "note": args.note, "cases": {},
+    }
+    write_meta(out_dir, meta)
+    print(f"results: {out_dir}", flush=True)
     failed = []
-    for c in select_cases(suite, args.large, args.gpu, args.cases):
+    for c in cases:
         data = os.path.join(data_root, c["data"])
         hybrid = c.get("type") == "hybrid"
         if not os.path.exists(data + (".hybrid.csv" if hybrid else ".csv")):
@@ -97,32 +174,35 @@ def cmd_run(args, suite):
         with open(log, "w") as f:
             rc = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT)
         print(f"[{c['name']}] rc={rc} in {time.time() - t0:.0f}s", flush=True)
+        gzip_result(os.path.join(out_dir, c["name"] + ".json"))
+        meta["cases"][c["name"]] = {"rc": rc, "seconds": round(time.time() - t0)}
+        write_meta(out_dir, meta)
         if rc:
             failed.append(c["name"])
         if not args.keep:
             drop_db(args.config, f"ftaccept_{c['name']}")
-    print(f"\nrun {args.label}: {'all cases done' if not failed else 'FAILED: ' + ', '.join(failed)}")
+    meta["finished_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    write_meta(out_dir, meta)
+    print(f"\nrun {out_dir}: {'all cases done' if not failed else 'FAILED: ' + ', '.join(failed)}")
     return 1 if failed else 0
 
 
 def drop_db(config, db):
-    import pymysql
-    cfg = json.load(open(config))
-    c = pymysql.connect(host=cfg["host"], port=cfg["port"], user=cfg["user"], password=cfg["password"],
-                        autocommit=True)
-    c.cursor().execute(f"DROP DATABASE IF EXISTS `{db}`")
-    c.close()
+    c = connect(config)
+    try:
+        c.cursor().execute(f"DROP DATABASE IF EXISTS `{db}`")
+    finally:
+        c.close()
 
 
 def cmd_compare(args, suite):
-    base_dir, head_dir = os.path.join(args.runs, args.base), os.path.join(args.runs, args.head)
+    base_dir, head_dir = run_dir(args.base), run_dir(args.head)
     verdicts = []
     for c in select_cases(suite, True, True, args.cases):
-        a, b = os.path.join(base_dir, c["name"] + ".json"), os.path.join(head_dir, c["name"] + ".json")
-        if not (os.path.exists(a) and os.path.exists(b)):
+        base, head = load_result(base_dir, c["name"]), load_result(head_dir, c["name"])
+        if base is None or head is None:
             continue
         print(f"\n===== {c['name']} =====")
-        base, head = json.load(open(a)), json.load(open(b))
         if c.get("type") == "hybrid":
             failures, warnings = hybrid_bench.print_compare(base, head, suite.get("recall_tol", 0.02),
                                                             suite.get("slower", 0.10))
@@ -142,7 +222,9 @@ def main():
     sub = ap.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run the suite on the current build")
     run.add_argument("--config", required=True, help="{host,port,user,password} JSON")
-    run.add_argument("--label", required=True, help="result folder name, e.g. base or head")
+    run.add_argument("--label", default=None, help="suffix for the result folder name, e.g. pr34578")
+    run.add_argument("--note", default="", help="free text stored in meta.json, e.g. the PR or cache sizes")
+    run.add_argument("--out", default=None, help="result folder (default: results/<UTC time>-<commit>[-<label>])")
     run.add_argument("--large", action="store_true", help="also run the large cases (pmc 100%%)")
     run.add_argument("--gpu", action="store_true",
                      help="also run the GPU cases (ivfpq, cagra); needs a GPU build of MatrixOne")
@@ -150,11 +232,10 @@ def main():
     run.add_argument("--set", action="append", default=[], help="session variable name=value")
     run.add_argument("--keep", action="store_true", help="keep each case's database after the run")
     cmp_ = sub.add_parser("compare", help="compare two runs")
-    cmp_.add_argument("base")
-    cmp_.add_argument("head")
+    cmp_.add_argument("base", help="result folder name under results/, or a path")
+    cmp_.add_argument("head", help="result folder name under results/, or a path")
     for p in (run, cmp_):
         p.add_argument("--suite", default="ftcfg/acceptance.json")
-        p.add_argument("--runs", default="runs/fulltext", help="results folder")
         p.add_argument("--cases", default=None, help="comma-list of case names (default: all)")
     args = ap.parse_args()
     suite = load_suite(args.suite)
