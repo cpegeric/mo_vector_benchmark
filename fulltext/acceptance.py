@@ -18,6 +18,8 @@ hybrid cases on ivfpq and cagra; run it on a GPU build when a change reaches a G
 Cluster caches: every case has a "cache" block in ftcfg/acceptance.json with the per-CN
 [fileservice.cache] settings (memory-capacity, disk-capacity, index-file-disk-capacity) and the
 host memory they need, for a 1-CN and a 2-CN cluster; "cache_rule" says how they are derived.
+disk-capacity is for S3/MinIO clusters only: a DISK/DISK-V2 (local fs) cluster reads its data dir
+and has no disk cache, so the check skips disk-capacity there.
 run prints them for the selected cases. With --cn-metrics (each CN's status /metrics URL) it
 compares them with the running CNs and stops when a cache is smaller, unless
 --allow-small-cache. List them without running:
@@ -150,6 +152,7 @@ _COMPONENT = {"memory-capacity": "SHARED-mem", "disk-capacity": "SHARED-disk",
 
 def print_cache(cases, suite):
     print("cluster caches per CN ([fileservice.cache] of the SHARED file service; rules: cache_rule in the suite):")
+    print("  disk: S3/MinIO clusters only; a DISK/DISK-V2 (local fs) cluster has no disk cache")
     print(f"  {'case':28s} {'CNs':4s} {'memory':>8s} {'disk':>8s} {'index-file':>11s} {'host RAM':>9s}")
     for c in cases:
         for mode in ("1cn", "2cn"):
@@ -185,15 +188,23 @@ def check_cache(cases, urls):
         except OSError as e:
             actual[u] = {}
             short.append(f"{u}: cannot read metrics ({e})")
+    for u, caps in actual.items():
+        if caps and "disk-capacity" not in caps:
+            print(f"cache check: {u} has no disk cache: a local fs (DISK/DISK-V2) cluster; "
+                  "disk-capacity is for S3/MinIO clusters only, not checked")
     for c in cases:
         b = c.get("cache", {}).get(mode)
         if not b:
             continue
         for u, caps in actual.items():
             for key in CACHE_KEYS:
+                if key == "disk-capacity" and caps and key not in caps:
+                    continue
                 need, have = parse_size(b[key]), caps.get(key)
                 if have is None or have < need:
-                    short.append(f"{c['name']} {mode}: {u} {key} {have if have is None else f'{have / (1 << 30):.1f}GB'} < {b[key]}")
+                    got = "not reported" if have is None else f"{have / (1 << 30):.1f}GB"
+                    short.append(f"{c['name']} {mode}: {u} {key} {got} < {b[key]}"
+                                 + (" (S3/MinIO disk cache)" if key == "disk-capacity" else ""))
     return mode, actual, short
 
 
