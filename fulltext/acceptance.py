@@ -222,14 +222,20 @@ def check_cache(cases, urls, cns):
         if not b:
             continue
         for cn, caps in actual.items():
+            ok, failed = [], False
             for key in CACHE_KEYS:
                 if key == "disk-capacity" and key not in caps:
                     continue
                 need, have = parse_size(b[key]), caps.get(key)
                 if have is None or have < need:
+                    failed = True
                     got = "not reported" if have is None else f"{have / (1 << 30):.1f}GB"
                     short.append(f"{c['name']} {mode}: CN {cn} {key} {got} < {b[key]}"
                                  + (" (S3/MinIO disk cache)" if key == "disk-capacity" else ""))
+                else:
+                    ok.append(f"{key} {have / (1 << 30):.1f}GB >= {b[key]}")
+            if not failed:
+                print(f"cache check: {c['name']} {mode}: CN {cn} {', '.join(ok)}: OK")
     return mode, actual, short
 
 
