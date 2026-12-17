@@ -6,34 +6,113 @@
   "exact_check": 10,
   "slower": 0.1,
   "recall_tol": 0.02,
+  "cache_rule": [
+    "Per-CN [fileservice.cache] settings of the SHARED file service for a warm-search run. Each case's 'cache' block gives them for a 1-CN cluster and for a 2-CN cluster (values are per CN); minimum 1GB each.",
+    "index-file-disk-capacity >= 1.3 x every index of the case (fulltext2 segments, IVF entries, HNSW/CAGRA/IVF-PQ files), whole, on every CN: a search that runs on one CN needs the whole index there, also in a 2-CN cluster. The 1.3 covers objects a merge leaves behind.",
+    "disk-capacity >= 1.3 x (table + all its indexes), so no read goes back to object storage.",
+    "memory-capacity >= 1.3 x the hot data: the queried table columns plus the hot index data. Only ivfflat splits its search across CNs, so in the 2cn block an ivfflat case counts each CN's share; every other index counts whole.",
+    "host_ram: the host memory the setting needs (CN memory caches + about 2GB query heap per CN at concurrency 8 + about 3GB for TN, log and object storage + 4GB OS). Do not run a setting on a smaller host: queries fail with memory budget errors instead of measuring the build.",
+    "A case that claims cold or eviction behavior sets one cache below its rule on purpose and says which in its note.",
+    "Sizes are estimates until measured: pmc25 fulltext2 index 2.8GB and wiki_all 10M bf16 IVF entries 14.53GiB are measured; replace the others from a run's recorded sizes."
+  ],
   "cases": [
     {
       "name": "pmc25_fulltext2",
       "data": "pmc25",
-      "index": "fulltext2"
+      "index": "fulltext2",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "4GB",
+          "disk-capacity": "7GB",
+          "index-file-disk-capacity": "4GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "4GB",
+          "disk-capacity": "7GB",
+          "index-file-disk-capacity": "4GB",
+          "host_ram": "24GB"
+        }
+      }
     },
     {
       "name": "wiki_zh_fulltext2",
       "data": "wiki_zh_2f",
       "index": "fulltext2",
-      "parser": "gojieba"
+      "parser": "gojieba",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "2GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "2GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "rag12k_fulltext2",
       "data": "rag12k",
-      "index": "fulltext2"
+      "index": "fulltext2",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "zh_rag_hybrid_ivfflat",
       "type": "hybrid",
       "data": "zh_rag",
-      "vindex": "ivfflat"
+      "vindex": "ivfflat",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "zh_rag_hybrid_hnsw",
       "type": "hybrid",
       "data": "zh_rag",
-      "vindex": "hnsw"
+      "vindex": "hnsw",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "rag12k_hybrid_ivfflat",
@@ -44,21 +123,63 @@
       "parser": "",
       "rank_options": [
         "nprobe=20"
-      ]
+      ],
+      "cache": {
+        "1cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "rag12k_hybrid_hnsw",
       "type": "hybrid",
       "data": "rag12k",
       "vindex": "hnsw",
-      "parser": ""
+      "parser": "",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     }
   ],
   "large_cases": [
     {
       "name": "pmc100_fulltext2",
       "data": "pmc100",
-      "index": "fulltext2"
+      "index": "fulltext2",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "16GB",
+          "disk-capacity": "29GB",
+          "index-file-disk-capacity": "17GB",
+          "host_ram": "32GB"
+        },
+        "2cn": {
+          "memory-capacity": "16GB",
+          "disk-capacity": "29GB",
+          "index-file-disk-capacity": "17GB",
+          "host_ram": "48GB"
+        }
+      }
     }
   ],
   "gpu_cases": [
@@ -66,13 +187,41 @@
       "name": "zh_rag_hybrid_ivfpq",
       "type": "hybrid",
       "data": "zh_rag",
-      "vindex": "ivfpq"
+      "vindex": "ivfpq",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "zh_rag_hybrid_cagra",
       "type": "hybrid",
       "data": "zh_rag",
-      "vindex": "cagra"
+      "vindex": "cagra",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "2GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "rag12k_hybrid_ivfpq",
@@ -83,14 +232,84 @@
       "parser": "",
       "rank_options": [
         "nprobe=20"
-      ]
+      ],
+      "cache": {
+        "1cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
     },
     {
       "name": "rag12k_hybrid_cagra",
       "type": "hybrid",
       "data": "rag12k",
       "vindex": "cagra",
-      "parser": ""
+      "parser": "",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "1GB",
+          "disk-capacity": "1GB",
+          "index-file-disk-capacity": "1GB",
+          "host_ram": "16GB"
+        }
+      }
+    }
+  ],
+  "reference_cases": [
+    {
+      "name": "wiki_all_1M_bf16_ivfflat",
+      "runner": "run_wiki.py (cfg/*.json)",
+      "rows": 1000000,
+      "note": "VECBF16(768), IVF entries 1.43GiB measured",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "10GB",
+          "index-file-disk-capacity": "2GB",
+          "host_ram": "16GB"
+        },
+        "2cn": {
+          "memory-capacity": "2GB",
+          "disk-capacity": "10GB",
+          "index-file-disk-capacity": "2GB",
+          "host_ram": "16GB"
+        }
+      }
+    },
+    {
+      "name": "wiki_all_10M_bf16_ivfflat",
+      "runner": "run_wiki.py (cfg/ivfflat_10M.json)",
+      "rows": 10000000,
+      "note": "VECBF16(768), lists 3162, IVF entries 14.53GiB measured; 2cn memory covers each CN's 7.3GiB share, so a 1-reader query misses memory and reads the local index-file cache",
+      "cache": {
+        "1cn": {
+          "memory-capacity": "20GB",
+          "disk-capacity": "56GB",
+          "index-file-disk-capacity": "20GB",
+          "host_ram": "32GB"
+        },
+        "2cn": {
+          "memory-capacity": "10GB",
+          "disk-capacity": "56GB",
+          "index-file-disk-capacity": "20GB",
+          "host_ram": "32GB"
+        }
+      }
     }
   ]
 }

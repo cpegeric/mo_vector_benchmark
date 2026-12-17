@@ -15,6 +15,15 @@ hybrid cases on ivfpq and cagra; run it on a GPU build when a change reaches a G
   # switch the MatrixOne build and restart, then run again, then
   python fulltext/acceptance.py compare 20261214-022305-63946d209f 20261215-091530-a1b2c3d4e5
 
+Cluster caches: every case has a "cache" block in ftcfg/acceptance.json with the per-CN
+[fileservice.cache] settings (memory-capacity, disk-capacity, index-file-disk-capacity) and the
+host memory they need, for a 1-CN and a 2-CN cluster; "cache_rule" says how they are derived.
+run prints them for the selected cases. With --cn-metrics (each CN's status /metrics URL) it
+compares them with the running CNs and stops when a cache is smaller, unless
+--allow-small-cache. List them without running:
+
+  python fulltext/acceptance.py cache [--large] [--gpu]
+
 Each run goes to <results dir>/<UTC time>-<MatrixOne commit>[-<label>]/: meta.json (builds,
 host, settings, cases), and per case <case>.json.gz with every query's result plus
 <case>.log. The results dir is --results-dir, else $MO_BENCH_RESULTS, else results/ in the
@@ -122,6 +131,72 @@ def load_result(run_dir, case):
     return None
 
 
+_UNITS = {"KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40, "B": 1}
+
+
+def parse_size(text):
+    """MatrixOne's TOML size: binary units, so "4GB" is 4 GiB."""
+    t = text.strip().upper().replace("IB", "B")
+    for unit in ("KB", "MB", "GB", "TB", "B"):
+        if t.endswith(unit):
+            return int(float(t[: -len(unit)]) * _UNITS[unit])
+    return int(t)
+
+
+CACHE_KEYS = ("memory-capacity", "disk-capacity", "index-file-disk-capacity")
+_COMPONENT = {"memory-capacity": "SHARED-mem", "disk-capacity": "SHARED-disk",
+              "index-file-disk-capacity": "SHARED-index-file-disk"}
+
+
+def print_cache(cases, suite):
+    print("cluster caches per CN ([fileservice.cache] of the SHARED file service; rules: cache_rule in the suite):")
+    print(f"  {'case':28s} {'CNs':4s} {'memory':>8s} {'disk':>8s} {'index-file':>11s} {'host RAM':>9s}")
+    for c in cases:
+        for mode in ("1cn", "2cn"):
+            b = c.get("cache", {}).get(mode)
+            if not b:
+                print(f"  {c['name']:28s} {mode:4s} (no cache block)")
+                continue
+            print(f"  {c['name']:28s} {mode:4s} {b['memory-capacity']:>8s} {b['disk-capacity']:>8s} "
+                  f"{b['index-file-disk-capacity']:>11s} {b['host_ram']:>9s}")
+
+
+def read_cn_caches(url):
+    """The SHARED caches' capacities a CN reports on its status /metrics page."""
+    import urllib.request
+    text = urllib.request.urlopen(url.rstrip("/") + ("" if url.rstrip("/").endswith("/metrics") else "/metrics"),
+                                  timeout=10).read().decode()
+    caps = {}
+    for line in text.splitlines():
+        if not line.startswith("mo_fs_cache_bytes{") or 'type="cap"' not in line or 'service="CN' not in line:
+            continue
+        for key, comp in _COMPONENT.items():
+            if f'component="{comp}"' in line:
+                caps[key] = int(float(line.rsplit(" ", 1)[1]))
+    return caps
+
+
+def check_cache(cases, urls):
+    mode = "2cn" if len(urls) >= 2 else "1cn"
+    actual, short = {}, []
+    for u in urls:
+        try:
+            actual[u] = read_cn_caches(u)
+        except OSError as e:
+            actual[u] = {}
+            short.append(f"{u}: cannot read metrics ({e})")
+    for c in cases:
+        b = c.get("cache", {}).get(mode)
+        if not b:
+            continue
+        for u, caps in actual.items():
+            for key in CACHE_KEYS:
+                need, have = parse_size(b[key]), caps.get(key)
+                if have is None or have < need:
+                    short.append(f"{c['name']} {mode}: {u} {key} {have if have is None else f'{have / (1 << 30):.1f}GB'} < {b[key]}")
+    return mode, actual, short
+
+
 def run_dir(name):
     return name if os.path.isdir(name) else os.path.join(RESULTS, name)
 
@@ -134,12 +209,24 @@ def cmd_run(args, suite):
     os.makedirs(out_dir, exist_ok=True)
     data_root = args.data_root or suite["data_root"]
     cases = select_cases(suite, args.large, args.gpu, args.cases)
+    print_cache(cases, suite)
+    cache_mode, cache_actual, short = None, {}, []
+    if args.cn_metrics:
+        cache_mode, cache_actual, short = check_cache(cases, args.cn_metrics)
+        for s in short:
+            print(f"cache too small: {s}")
+        if short and not args.allow_small_cache:
+            print("stop: the cluster's caches are smaller than the suite's setting for these cases "
+                  "(set them, or pass --allow-small-cache for a deliberate cold/eviction run)")
+            return 2
     meta = {
         "matrixone_commit": commit, "matrixone_version": version, "tool_commit": tool_commit(),
         "started_utc": started.isoformat(timespec="seconds"), "host": platform.node(),
         "platform": platform.platform(), "cpus": os.cpu_count(), "suite": args.suite,
         "k": suite["k"], "concurrency": suite["concurrency"], "warmup": suite["warmup"],
         "session_settings": args.set, "note": args.note, "cases": {},
+        "cache_mode": cache_mode, "cache_actual": cache_actual, "cache_short": short,
+        "cache_required": {c["name"]: c.get("cache") for c in cases},
     }
     write_meta(out_dir, meta)
     print(f"results: {out_dir}", flush=True)
@@ -233,10 +320,18 @@ def main():
     run.add_argument("--data-root", default=None, help="corpus folder (default: data_root in the suite)")
     run.add_argument("--set", action="append", default=[], help="session variable name=value")
     run.add_argument("--keep", action="store_true", help="keep each case's database after the run")
+    run.add_argument("--cn-metrics", action="append", default=[],
+                     help="a CN's status metrics URL, e.g. http://127.0.0.1:7001; give one per CN to check "
+                          "its caches against the suite's 1cn (one URL) or 2cn (two URLs) setting")
+    run.add_argument("--allow-small-cache", action="store_true",
+                     help="run although a cache is smaller than the suite's setting (cold/eviction runs)")
+    cache = sub.add_parser("cache", help="print the cluster cache settings of the selected cases")
+    cache.add_argument("--large", action="store_true", help="include the large cases")
+    cache.add_argument("--gpu", action="store_true", help="include the GPU cases")
     cmp_ = sub.add_parser("compare", help="compare two runs")
     cmp_.add_argument("base", help="result folder name under the results dir, or a path")
     cmp_.add_argument("head", help="result folder name under the results dir, or a path")
-    for p in (run, cmp_):
+    for p in (run, cmp_, cache):
         p.add_argument("--suite", default="ftcfg/acceptance.json")
         p.add_argument("--cases", default=None, help="comma-list of case names (default: all)")
         p.add_argument("--results-dir", default=None,
@@ -246,6 +341,17 @@ def main():
         global RESULTS
         RESULTS = args.results_dir
     suite = load_suite(args.suite)
+    if args.command == "cache":
+        pool = all_cases(suite) + suite.get("reference_cases", [])
+        if args.cases:
+            want = set(args.cases.split(","))
+            shown = [c for c in pool if c["name"] in want]
+            if want - {c["name"] for c in shown}:
+                raise SystemExit(f"unknown cases: {sorted(want - {c['name'] for c in shown})}")
+        else:
+            shown = select_cases(suite, args.large, args.gpu, None) + suite.get("reference_cases", [])
+        print_cache(shown, suite)
+        return 0
     return cmd_run(args, suite) if args.command == "run" else cmd_compare(args, suite)
 
 
