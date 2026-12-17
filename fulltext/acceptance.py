@@ -20,9 +20,10 @@ Cluster caches: every case has a "cache" block in ftcfg/acceptance.json with the
 host memory they need, for a 1-CN and a 2-CN cluster; "cache_rule" says how they are derived.
 disk-capacity is for S3/MinIO clusters only: a DISK/DISK-V2 (local fs) cluster reads its data dir
 and has no disk cache, so the check skips disk-capacity there.
-run prints them for the selected cases. With --cn-metrics (each CN's status /metrics URL) it
-compares them with the running CNs and stops when a cache is smaller, unless
---allow-small-cache. List them without running:
+run prints them for the selected cases. With --cn-metrics (status /metrics URLs: one per CN
+process; a launch process serves all its CNs on one) it compares every CN the cluster lists
+(show backend servers) with the 1cn or 2cn setting, by the number of CNs, and stops when a
+cache is smaller or a CN is on no page, unless --allow-small-cache. List them without running:
 
   python fulltext/acceptance.py cache [--large] [--gpu]
 
@@ -47,6 +48,7 @@ import gzip
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -165,45 +167,68 @@ def print_cache(cases, suite):
 
 
 def read_cn_caches(url):
-    """The SHARED caches' capacities a CN reports on its status /metrics page."""
+    """The SHARED caches' capacities on a status /metrics page, per CN: {"<uuid>": {key: bytes}}.
+    A launch process serves all its CNs on one page."""
     import urllib.request
     text = urllib.request.urlopen(url.rstrip("/") + ("" if url.rstrip("/").endswith("/metrics") else "/metrics"),
                                   timeout=10).read().decode()
-    caps = {}
+    cns = {}
     for line in text.splitlines():
-        if not line.startswith("mo_fs_cache_bytes{") or 'type="cap"' not in line or 'service="CN' not in line:
+        if not line.startswith("mo_fs_cache_bytes{") or 'type="cap"' not in line:
+            continue
+        m = re.search(r'service="CN/([^"]*)"', line)
+        if not m:
             continue
         for key, comp in _COMPONENT.items():
             if f'component="{comp}"' in line:
-                caps[key] = int(float(line.rsplit(" ", 1)[1]))
-    return caps
+                cns.setdefault(m.group(1), {})[key] = int(float(line.rsplit(" ", 1)[1]))
+    return cns
 
 
-def check_cache(cases, urls):
-    mode = "2cn" if len(urls) >= 2 else "1cn"
+def cluster_cns(config):
+    """The UUIDs of the cluster's CNs (show backend servers)."""
+    c = connect(config)
+    try:
+        cur = c.cursor()
+        cur.execute("show backend servers")
+        return [row[0] for row in cur.fetchall()]
+    finally:
+        c.close()
+
+
+def check_cache(cases, urls, cns):
+    """Compares every CN of the cluster (cns, by UUID) with the suite's 1cn or 2cn setting, by the
+    number of CNs, from the metrics pages at urls. A CN on no page is reported."""
     actual, short = {}, []
     for u in urls:
         try:
-            actual[u] = read_cn_caches(u)
+            found = read_cn_caches(u)
         except OSError as e:
-            actual[u] = {}
             short.append(f"{u}: cannot read metrics ({e})")
-    for u, caps in actual.items():
-        if caps and "disk-capacity" not in caps:
-            print(f"cache check: {u} has no disk cache: a local fs (DISK/DISK-V2) cluster; "
+            continue
+        if not found:
+            short.append(f"{u}: no CN cache metrics on this page")
+        actual.update(found)
+    for cn in cns:
+        if cn not in actual:
+            short.append(f"CN {cn}: on no --cn-metrics page; give its status /metrics URL")
+    mode = "2cn" if len(cns) >= 2 else "1cn"
+    for cn, caps in actual.items():
+        if "disk-capacity" not in caps:
+            print(f"cache check: CN {cn} has no disk cache: a local fs (DISK/DISK-V2) cluster; "
                   "disk-capacity is for S3/MinIO clusters only, not checked")
     for c in cases:
         b = c.get("cache", {}).get(mode)
         if not b:
             continue
-        for u, caps in actual.items():
+        for cn, caps in actual.items():
             for key in CACHE_KEYS:
-                if key == "disk-capacity" and caps and key not in caps:
+                if key == "disk-capacity" and key not in caps:
                     continue
                 need, have = parse_size(b[key]), caps.get(key)
                 if have is None or have < need:
                     got = "not reported" if have is None else f"{have / (1 << 30):.1f}GB"
-                    short.append(f"{c['name']} {mode}: {u} {key} {got} < {b[key]}"
+                    short.append(f"{c['name']} {mode}: CN {cn} {key} {got} < {b[key]}"
                                  + (" (S3/MinIO disk cache)" if key == "disk-capacity" else ""))
     return mode, actual, short
 
@@ -223,9 +248,9 @@ def cmd_run(args, suite):
     print_cache(cases, suite)
     cache_mode, cache_actual, short = None, {}, []
     if args.cn_metrics:
-        cache_mode, cache_actual, short = check_cache(cases, args.cn_metrics)
+        cache_mode, cache_actual, short = check_cache(cases, args.cn_metrics, cluster_cns(args.config))
         for s in short:
-            print(f"cache too small: {s}")
+            print(f"cache check: {s}")
         if short and not args.allow_small_cache:
             print("stop: the cluster's caches are smaller than the suite's setting for these cases "
                   "(set them, or pass --allow-small-cache for a deliberate cold/eviction run)")
@@ -332,8 +357,9 @@ def main():
     run.add_argument("--set", action="append", default=[], help="session variable name=value")
     run.add_argument("--keep", action="store_true", help="keep each case's database after the run")
     run.add_argument("--cn-metrics", action="append", default=[],
-                     help="a CN's status metrics URL, e.g. http://127.0.0.1:7001; give one per CN to check "
-                          "its caches against the suite's 1cn (one URL) or 2cn (two URLs) setting")
+                     help="a status metrics URL, e.g. http://127.0.0.1:7001; one per CN process (a launch "
+                          "process serves all its CNs on one). Every CN of the cluster must be on a page; "
+                          "the 1cn or 2cn setting follows the number of CNs")
     run.add_argument("--allow-small-cache", action="store_true",
                      help="run although a cache is smaller than the suite's setting (cold/eviction runs)")
     cache = sub.add_parser("cache", help="print the cluster cache settings of the selected cases")
